@@ -25,6 +25,16 @@ def k_made_normalize(y: pd.Series, k: float = 5.0) -> pd.Series:
     return y_df.clip(lower=lo, upper=hi)
 
 
+def normalize_label_series(y: pd.Series, k: float = 5.0) -> pd.Series:
+    """标签截面：MAD 截断后再 zscore（与特征同一套 k）。空方差 → 0。"""
+    out = y.replace([np.inf, -np.inf], np.nan).astype(float)
+    out = k_made_normalize(out, k=k)
+    y_std = out.std()
+    if y_std == 0 or np.isnan(y_std):
+        return out * 0.0
+    return (out - out.mean()) / y_std
+
+
 def normalize_cross_section(fea: pd.DataFrame, k: float = 5.0) -> pd.DataFrame:
     """截面 MAD 截断 + zscore，inf/nan → 0。"""
     out = fea.replace([np.inf, -np.inf], np.nan).copy()
@@ -155,18 +165,14 @@ class FeatureLabelStore:
         Returns
         -------
         x : (1, N, F) 兼容原 squeeze 逻辑；训练 multi-day 用 get_xy_multi
-        y_norm, codes, y_raw
+        y_norm（MAD+zscore）, codes, y_raw（未截断，验证 IC 用）
         """
         codes = self.valid_codes(date)
         if not codes:
             raise KeyError(f"no valid samples on {date}")
         fea = self.get_normalized_fea(date, codes)
         y = self.label_panel.loc[date].reindex(codes).astype(float)
-        y_std = y.std()
-        if y_std == 0 or np.isnan(y_std):
-            y_norm = y * 0.0
-        else:
-            y_norm = (y - y.mean()) / y_std
+        y_norm = normalize_label_series(y, k=self.made_k)
         x = fea.values[np.newaxis, ...]  # (1, N, F)
         return x, y_norm.values, codes, y.values
 
@@ -180,8 +186,7 @@ class FeatureLabelStore:
                 continue
             fea = self.get_normalized_fea(date, codes)
             y = self.label_panel.loc[date].reindex(codes).astype(float)
-            y_std = y.std()
-            y_norm = y * 0.0 if (y_std == 0 or np.isnan(y_std)) else (y - y.mean()) / y_std
+            y_norm = normalize_label_series(y, k=self.made_k)
             xs.append(fea.values)
             ys_n.append(y_norm.values)
             ys.append(y.values)

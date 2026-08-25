@@ -72,7 +72,7 @@ class Config:
     max_epochs: int = 50
     early_stop_patience: int = 5
     batch_size: int = 1  # 按日 batch
-    made_k: float = 5.0
+    made_k: float = 5.0  # 特征与训练标签的截面 MAD 截断倍数；验证 IC 仍用原始 y
     seed: int = 42
 
     # ---- 验证 / 简易回测（无 can_trade_amt 时用等权 top）----

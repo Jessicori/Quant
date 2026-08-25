@@ -12,6 +12,7 @@ from backtest import (  # noqa: E402
     limit_up_price,
     limit_up_ratio,
     round_to_fen,
+    to_jq_code,
     to_sz_code,
 )
 
@@ -19,6 +20,12 @@ from backtest import (  # noqa: E402
 def test_to_sz_code() -> None:
     assert to_sz_code("SZSE.000001") == "sz.000001"
     assert to_sz_code("sz.300001") == "sz.300001"
+
+
+def test_to_jq_code() -> None:
+    assert to_jq_code("sz.000001") == "000001.XSHE"
+    assert to_jq_code("sz.300001") == "300001.XSHE"
+    assert to_jq_code("sh.600000") == "600000.XSHG"
 
 
 def test_limit_up_ratio_by_board() -> None:

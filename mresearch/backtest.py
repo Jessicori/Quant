@@ -16,6 +16,7 @@
     heatmap_score_label.png → heatmap.png
     daily_10w.pkl / daily_20w.pkl / daily_100w.pkl
     quarterly.csv
+    {model_name}_score.csv   # pkl 长表（聚宽 date,code,score）
 
 资金档:
   10万  → 等权买入打分前 5
@@ -97,6 +98,50 @@ def to_sz_code(symbol: object) -> str:
         return "sz." + text.split(".", 1)[1]
     digits = "".join(ch for ch in text if ch.isdigit())[-6:]
     return f"sz.{digits}"
+
+
+def to_jq_code(symbol: object) -> str:
+    """sz.000001 → 000001.XSHE；sh.600000 → 600000.XSHG。"""
+    s = str(symbol).strip()
+    if s.startswith(("sz.", "SZ.")):
+        return s.split(".")[-1] + ".XSHE"
+    if s.startswith(("sh.", "SH.")):
+        return s.split(".")[-1] + ".XSHG"
+    return s
+
+
+def scores_panel_to_long(panel: pd.DataFrame) -> pd.DataFrame:
+    """宽表 date×code → 长表 date,code,score（与 MLP_74.pkl → MLP_74_score.csv 相同）。"""
+    df = panel.copy()
+    df.index = df.index.map(lambda x: str(x).replace("-", "").replace("/", "")[:8])
+    df.columns = [str(c) for c in df.columns]
+    try:
+        stacked = df.stack(future_stack=True)
+    except TypeError:
+        stacked = df.stack(dropna=True)
+    else:
+        stacked = stacked.dropna()
+    if isinstance(stacked, pd.DataFrame):
+        stacked = stacked.iloc[:, 0]
+    long = stacked.rename("score").reset_index()
+    long.columns = ["date", "code", "score"]
+    long["code"] = long["code"].map(to_jq_code)
+    long["score"] = pd.to_numeric(long["score"], errors="coerce")
+    long = long.dropna(subset=["score"])
+    return long.sort_values(["date", "code"]).reset_index(drop=True)
+
+
+def export_score_csv(model_name: str, out_dir: Path) -> Path:
+    """把 model/{name}/{name}.pkl 写成 results/{name}/{name}_score.csv。"""
+    src = resolve_pred_path(model_name)
+    df = pd.read_pickle(src)
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError(f"expect DataFrame scores, got {type(df)}")
+    long = scores_panel_to_long(df)
+    out_path = out_dir / f"{model_name}_score.csv"
+    long.to_csv(out_path, index=False, float_format="%.7g")
+    print(f"[save] score csv → {out_path} rows={len(long)}")
+    return out_path
 
 
 def limit_up_ratio(code: str) -> float:
@@ -792,6 +837,7 @@ def run(
     summary.to_csv(out_dir / "summary.csv", index=False)
     if q_frames:
         pd.concat(q_frames, ignore_index=True).to_csv(out_dir / "quarterly.csv", index=False)
+    export_score_csv(model_name, out_dir)
 
     meta = {
         "model": model_name,

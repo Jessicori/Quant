@@ -1,0 +1,42 @@
+{
+  "batch": "tick_daily_v1",
+  "availability": "daily",
+  "adjustment": "none",
+  "source_tick": "/home/wzw/Quant/data/raw_data/tick/fea",
+  "feature_names": [
+    "obd_book5_imb_tw",
+    "obd_book5_imb_std",
+    "obd_book5_imb_am_pm_diff",
+    "obd_book5_imb_lunch_chg",
+    "obd_book5_imb_close30",
+    "obd_bid_top1_share_tw",
+    "obd_ask_top1_share_tw",
+    "obd_bid_add_rate",
+    "obd_ask_add_rate",
+    "obd_bid_cancel_rate",
+    "obd_ask_cancel_rate",
+    "obd_rel_spread_am_pm_ratio",
+    "obd_rel_spread_close30",
+    "obd_spread_peak_time",
+    "obd_depth_lunch_chg",
+    "obd_microprice_dev_close30",
+    "obd_quote_churn_am_pm_ratio",
+    "obd_quote_churn_close30",
+    "obd_trade_imb_am_pm_diff",
+    "obd_trade_imb_close30",
+    "obd_flow_impact_am_pm_diff",
+    "obd_pm_flow_reversal"
+  ],
+  "start": "",
+  "end": "",
+  "n_stocks": 0,
+  "n_days": 0,
+  "lookback_days": {
+    "maximum": 0
+  },
+  "tick_window": "09:30:00-11:30:00+13:00:00-15:00:00",
+  "grid_seconds": 3,
+  "state_fill": "forward",
+  "flow_fill": "zero",
+  "date_semantics": "source_day"
+}

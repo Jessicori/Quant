@@ -184,6 +184,7 @@ def run_pipeline(cfg: Config) -> pd.DataFrame:
     print(f"[cfg] train_devices={train_devices} infer_device={infer_device} parallel={len(train_devices)>=2 and cfg.parallel_folds}")
     print(f"[cfg] features={cfg.features_path}")
     print(f"[cfg] label={cfg.label_path}")
+    print(f"[cfg] made_k={cfg.made_k} (features and train y; valid IC uses raw y)")
     print(f"[cfg] test_seasons={cfg.test_seasons}")
     if cfg.arch == "mlp":
         print(f"[cfg] mlp_hidden={cfg.mlp_hidden} dropout={cfg.mlp_dropout}")

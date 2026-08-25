@@ -1,0 +1,139 @@
+{
+  "batch": "tick_daily_v1",
+  "adjustment": "none",
+  "formula_convention": "Two continuous-auction sessions 09:30:00-11:30:00 and 13:00:00-15:00:00. Tick provider omissions mean an unchanged 3-second state: state columns are forward-filled on a virtual 3-second grid within each session, while last_volume and last_amount are zero-filled for omitted grid points. Grids are never filled across lunch. Provider trade_type is never used. Directional trades are inferred per session from the preceding published best bid/ask, midpoint, and a non-carrying price-change fallback. Add/cancel rates use only adjacent pairs whose ten book prices are unchanged. All prices and quantities are raw/unadjusted. File date is the source trading day; no execution-day shift.",
+  "fields": {
+    "obd_book5_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean((sum(b1_v:b5_v)-sum(a1_v:a5_v))/(sum(b1_v:b5_v)+sum(a1_v:a5_v)))",
+      "lookback": 0,
+      "meaning": "全日连续竞价五档量失衡的时间均值；单边盘口可取 +1/-1。"
+    },
+    "obd_book5_imb_std": {
+      "category": "book_imbalance",
+      "formula": "Std(book5_imbalance, ddof=1)",
+      "lookback": 0,
+      "meaning": "全日五档量失衡的波动程度。"
+    },
+    "obd_book5_imb_am_pm_diff": {
+      "category": "book_imbalance",
+      "formula": "Mean(book5_imbalance_am)-Mean(book5_imbalance_pm)",
+      "lookback": 0,
+      "meaning": "上午与下午五档量失衡时间均值之差。"
+    },
+    "obd_book5_imb_lunch_chg": {
+      "category": "book_imbalance",
+      "formula": "Mean(book5_imbalance[13:00-13:30])-Mean(book5_imbalance[11:00-11:30])",
+      "lookback": 0,
+      "meaning": "午休后 30 分钟与午休前 30 分钟五档量失衡均值之差，替代 11:30/13:00 单点跳变。"
+    },
+    "obd_book5_imb_close30": {
+      "category": "book_imbalance",
+      "formula": "Mean(book5_imbalance[14:30-15:00])",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟五档量失衡的时间均值。"
+    },
+    "obd_bid_top1_share_tw": {
+      "category": "limit_support",
+      "formula": "Mean(b1_v/sum(b1_v:b5_v))",
+      "lookback": 0,
+      "meaning": "买一占买方五档的时间均值；高表示托单堆在买一，低表示托在二到五档。"
+    },
+    "obd_ask_top1_share_tw": {
+      "category": "limit_pressure",
+      "formula": "Mean(a1_v/sum(a1_v:a5_v))",
+      "lookback": 0,
+      "meaning": "卖一占卖方五档的时间均值；高表示压单堆在卖一，低表示压在二到五档。"
+    },
+    "obd_bid_add_rate": {
+      "category": "limit_support",
+      "formula": "sum(max(delta_bid_depth+sell_volume,0))/sum(prev_bid_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在买盘的成交后，相对原买盘深度的净挂买强度。"
+    },
+    "obd_ask_add_rate": {
+      "category": "limit_pressure",
+      "formula": "sum(max(delta_ask_depth+buy_volume,0))/sum(prev_ask_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在卖盘的成交后，相对原卖盘深度的净挂卖强度。"
+    },
+    "obd_bid_cancel_rate": {
+      "category": "cancellation",
+      "formula": "sum(max(-(delta_bid_depth+sell_volume),0))/sum(prev_bid_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在买盘的成交后，相对原买盘深度的净撤买。"
+    },
+    "obd_ask_cancel_rate": {
+      "category": "cancellation",
+      "formula": "sum(max(-(delta_ask_depth+buy_volume),0))/sum(prev_ask_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在卖盘的成交后，相对原卖盘深度的净撤卖。"
+    },
+    "obd_rel_spread_am_pm_ratio": {
+      "category": "liquidity",
+      "formula": "Mean(rel_spread_am)/Mean(rel_spread_pm)",
+      "lookback": 0,
+      "meaning": "上午与下午最佳买卖相对价差时间均值之比。"
+    },
+    "obd_rel_spread_close30": {
+      "category": "liquidity",
+      "formula": "Mean((a1-b1)/mid[14:30-15:00])",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟相对价差的时间均值。"
+    },
+    "obd_spread_peak_time": {
+      "category": "liquidity",
+      "formula": "first_index_of_max(rel_spread)/4801",
+      "lookback": 0,
+      "meaning": "全日最宽相对价差首次出现时刻；0 为 09:30，拼接网格约 0.5 在午休附近，1 为 15:00。"
+    },
+    "obd_depth_lunch_chg": {
+      "category": "depth",
+      "formula": "Mean(total_depth[13:00-13:30])/Mean(total_depth[11:00-11:30])-1",
+      "lookback": 0,
+      "meaning": "午休后 30 分钟与午休前 30 分钟五档总深度均值的相对变化。"
+    },
+    "obd_microprice_dev_close30": {
+      "category": "price_pressure",
+      "formula": "Mean((microprice/mid-1)[14:30-15:00])",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟微价格相对中间价偏离的时间均值；正值代表最佳档挂量对应的上行压力。"
+    },
+    "obd_quote_churn_am_pm_ratio": {
+      "category": "book_dynamics",
+      "formula": "Mean(quote_churn_am)/Mean(quote_churn_pm)",
+      "lookback": 0,
+      "meaning": "上下午相邻 3 秒五档挂量变化率均值之比；衡量报价更新，不等于撤单率。"
+    },
+    "obd_quote_churn_close30": {
+      "category": "book_dynamics",
+      "formula": "Mean(quote_churn[14:30-15:00])",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟报价更新强度。"
+    },
+    "obd_trade_imb_am_pm_diff": {
+      "category": "trade_flow",
+      "formula": "trade_imb_vol_am-trade_imb_vol_pm",
+      "lookback": 0,
+      "meaning": "上下午高置信度自推断成交量净失衡之差。"
+    },
+    "obd_trade_imb_close30": {
+      "category": "trade_flow",
+      "formula": "sum(inferred_sign*last_volume[14:30-15:00])/sum(abs(inferred_sign*last_volume[14:30-15:00]))",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟高置信度自推断成交量净失衡。"
+    },
+    "obd_flow_impact_am_pm_diff": {
+      "category": "trade_flow",
+      "formula": "Corr_am(signed_volume,log(mid_t/mid_t-1))-Corr_pm(...)",
+      "lookback": 0,
+      "meaning": "上下午有方向成交量与同期中间价对数收益相关性之差。"
+    },
+    "obd_pm_flow_reversal": {
+      "category": "trade_flow",
+      "formula": "trade_imb_vol_am*trade_imb_vol_pm",
+      "lookback": 0,
+      "meaning": "上午与下午成交量失衡的乘积；负值表示下午主动流反转上午。"
+    }
+  }
+}
