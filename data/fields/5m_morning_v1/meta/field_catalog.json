@@ -1,0 +1,103 @@
+{
+  "batch": "5m_morning_v1",
+  "adjustment": "none",
+  "formula_convention": "All prices, volume, and amount are raw/unadjusted. Morning bars are the 24 5-minute eob slots from 09:35 through 11:30. prev_close is the previous trading day's unadjusted daily close. Rolling operations are not used.",
+  "fields": {
+    "m_kmid": {
+      "category": "kbar",
+      "formula": "(m_close-m_open)/m_open",
+      "lookback": 0,
+      "meaning": "早盘实体收益，11:30 收盘相对开盘的涨跌。"
+    },
+    "m_klen": {
+      "category": "kbar",
+      "formula": "(m_high-m_low)/m_open",
+      "lookback": 0,
+      "meaning": "早盘振幅相对开盘价。"
+    },
+    "m_kup": {
+      "category": "kbar",
+      "formula": "(m_high-max(m_open,m_close))/m_open",
+      "lookback": 0,
+      "meaning": "早盘上影线，冲高后上方卖压。"
+    },
+    "m_klow": {
+      "category": "kbar",
+      "formula": "(min(m_open,m_close)-m_low)/m_open",
+      "lookback": 0,
+      "meaning": "早盘下影线，探低下方承接。"
+    },
+    "m_ksft2": {
+      "category": "kbar",
+      "formula": "(2*m_close-m_high-m_low)/(m_high-m_low+eps)",
+      "lookback": 0,
+      "meaning": "11:30 在早盘高低区间的位置；高低相等时为 NaN。"
+    },
+    "m_gap_open": {
+      "category": "gap",
+      "formula": "m_open/prev_close-1",
+      "lookback": 1,
+      "meaning": "当日隔夜跳空，未复权。"
+    },
+    "m_gap_fill": {
+      "category": "gap",
+      "formula": "(m_open-m_close)/(m_open-prev_close+eps)",
+      "lookback": 1,
+      "meaning": "截至 11:30 的缺口回补比例；相对缺口小于 0.1% 时为 NaN。"
+    },
+    "m_overnight_vs_am": {
+      "category": "gap",
+      "formula": "(m_open/prev_close-1)-(m_close/m_open-1)",
+      "lookback": 1,
+      "meaning": "隔夜收益减早盘收益。"
+    },
+    "m_ret_open30": {
+      "category": "session",
+      "formula": "close_10:00/m_open-1",
+      "lookback": 0,
+      "meaning": "开盘 30 分钟收益（09:30-10:00）。"
+    },
+    "m_ret_close30": {
+      "category": "session",
+      "formula": "m_close/close_11:00-1",
+      "lookback": 0,
+      "meaning": "午休前 30 分钟收益（11:00-11:30）。"
+    },
+    "m_open30_vs_rest": {
+      "category": "session",
+      "formula": "m_ret_open30-(m_close/close_10:00-1)",
+      "lookback": 0,
+      "meaning": "开盘 30 分钟与其后早盘的收益差。"
+    },
+    "m_high_time": {
+      "category": "session",
+      "formula": "first_index_of_max(bar_high)/23",
+      "lookback": 0,
+      "meaning": "早盘最高价首次出现时刻，0 靠近开盘，1 靠近 11:30。"
+    },
+    "m_vwap_dev": {
+      "category": "microstructure",
+      "formula": "m_close/(m_amount/(m_volume+eps)+eps)-1",
+      "lookback": 0,
+      "meaning": "11:30 收盘相对早盘 VWAP 的偏离。"
+    },
+    "m_realized_vol": {
+      "category": "microstructure",
+      "formula": "Std(bar_ret,ddof=1)*sqrt(24)",
+      "lookback": 0,
+      "meaning": "早盘 5 分钟已实现波动。"
+    },
+    "m_corr_pv": {
+      "category": "microstructure",
+      "formula": "Corr(bar_ret[1:],Delta(volume)[1:])",
+      "lookback": 0,
+      "meaning": "早盘价变与量变的同期相关；样本不足或零波动为 NaN。"
+    },
+    "m_vol_open30_share": {
+      "category": "volume",
+      "formula": "sum(volume[0:6])/m_volume",
+      "lookback": 0,
+      "meaning": "开盘 30 分钟成交量占早盘比重。"
+    }
+  }
+}

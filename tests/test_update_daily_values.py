@@ -1,0 +1,215 @@
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from factor_library.library import FactorLibrary
+from factor_library.update_daily_values import update_daily_values
+
+
+def _write_calendar(root: Path) -> Path:
+    path = root / "calendar.json"
+    path.write_text(
+        json.dumps({"dates": ["2021-01-04", "2021-01-05"]}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _create_active_factor(root: Path, *, availability: str) -> tuple[FactorLibrary, dict]:
+    library = FactorLibrary(root / "factorZoo")
+    candidate_id = f"TMP-TEST-{availability.upper()}"
+    metadata = {
+        "name": f"sample-{availability}",
+        "formula": "close",
+        "source_type": "manual",
+        "raw_data": "1d",
+        "field_batch": None,
+        "availability": availability,
+        "label_definition": {"name": "label_1", "path": "label.fea"},
+    }
+    library.register_candidate(metadata, candidate_id=candidate_id)
+    library.record_validation(
+        candidate_id,
+        metrics={},
+        config={},
+        passed=True,
+    )
+    return (
+        library,
+        library.promote_candidate(
+            candidate_id,
+            "FLTEST001",
+            pd.DataFrame(
+                {
+                    "date": ["20210104"],
+                    "code": ["sz.000001"],
+                    "value": [1.0],
+                }
+            ),
+        ),
+    )
+
+
+def _write_raw_source(root: Path, *, availability: str, day: str) -> None:
+    raw_dir = root / "data" / "raw_data" / "1d" / "fea"
+    factor_dir = root / "data" / "raw_data" / "adj_factor" / "fea"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    factor_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "symbol": ["SZSE.000001"],
+            "close": [10.0],
+        }
+    ).to_feather(raw_dir / f"sz_{availability}_{day}.fea")
+    pd.DataFrame(
+        {
+            "symbol": ["SZSE.000001"],
+            "adj_factor_bwd_acc": [2.0],
+        }
+    ).to_feather(factor_dir / f"sz_daily_{day}.fea")
+
+
+def test_daily_update_uses_t_minus_one_without_target_day_file(tmp_path: Path) -> None:
+    library, active = _create_active_factor(tmp_path, availability="daily")
+    # A real update has historical panels for rolling operators. This ensures
+    # the explicit execution-date mapping does not also emit the final history
+    # row under the same target date.
+    _write_raw_source(tmp_path, availability="daily", day="20210101")
+    _write_raw_source(tmp_path, availability="daily", day="20210104")
+    report = update_daily_values(
+        "2021-01-05",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+
+    assert report["counts"] == {
+        "updated": 1,
+        "skipped_existing": 0,
+        "skipped_incomplete_data": 0,
+        "error": 0,
+    }
+    values = library.read_values(
+        factor_ids=[active["factor_id"]],
+        versions=[active["version"]],
+        availability="daily",
+        start="20210105",
+        end="20210105",
+    )
+    assert values["value"].tolist() == [20.0]
+    assert not values.duplicated(["date", "code", "factor_id", "version"]).any()
+
+    rerun = update_daily_values(
+        "20210105",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+    assert rerun["counts"]["skipped_existing"] == 1
+
+
+def test_update_skips_daily_factor_when_t_minus_one_is_missing(tmp_path: Path) -> None:
+    library, _ = _create_active_factor(tmp_path, availability="daily")
+    report = update_daily_values(
+        "20210105",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+
+    assert report["counts"]["skipped_incomplete_data"] == 1
+    result = report["results"][0]
+    assert result["status"] == "skipped_incomplete_data"
+    assert result["source_date"] == "20210104"
+    assert any("sz_daily_20210104.fea" in path for path in result["missing_paths"])
+
+
+def test_update_skips_morning_factor_when_target_morning_data_is_missing(
+    tmp_path: Path,
+) -> None:
+    library, _ = _create_active_factor(tmp_path, availability="morning")
+    report = update_daily_values(
+        "20210105",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+
+    result = report["results"][0]
+    assert result["status"] == "skipped_incomplete_data"
+    assert result["source_date"] == "20210105"
+    assert any("sz_morning_20210105.fea" in path for path in result["missing_paths"])
+
+
+def test_existing_factor_versions_on_date_matches_base_and_updates(
+    tmp_path: Path,
+) -> None:
+    library, active = _create_active_factor(tmp_path, availability="daily")
+    factor_id = active["factor_id"]
+    version = active["version"]
+    library.store.write_base(
+        factor_id,
+        version,
+        pd.DataFrame(
+            {
+                "date": ["20210105"],
+                "code": ["sz.000001"],
+                "value": [1.0],
+            }
+        ),
+        "daily",
+        overwrite=True,
+    )
+    library.append_daily_values(
+        "20210105",
+        pd.DataFrame(
+            {
+                "date": ["20210105", "20210105"],
+                "code": ["sz.000001", "sz.000002"],
+                "factor_id": [factor_id, factor_id],
+                "version": [version, version],
+                "value": [2.0, 3.0],
+            }
+        ),
+        "daily",
+    )
+
+    counts = library.store.existing_factor_versions_on_date("20210105", "daily")
+    assert counts == {(factor_id, version): 2}
+
+
+def test_compact_updates_merges_into_base_and_clears_parts(tmp_path: Path) -> None:
+    library, active = _create_active_factor(tmp_path, availability="daily")
+    factor_id = active["factor_id"]
+    version = active["version"]
+    library.append_daily_values(
+        "20210105",
+        pd.DataFrame(
+            {
+                "date": ["20210105"],
+                "code": ["sz.000002"],
+                "factor_id": [factor_id],
+                "version": [version],
+                "value": [9.0],
+            }
+        ),
+        "daily",
+    )
+    update_parts = list(library.store.updates_root.glob("*/*/part-*.parquet"))
+    assert update_parts
+
+    compacted = library.compact_updates("daily")
+    assert compacted == len(update_parts)
+    assert list(library.store.updates_root.glob("*/*/part-*.parquet")) == []
+
+    values = library.read_values(
+        factor_ids=[factor_id],
+        versions=[version],
+        availability="daily",
+    )
+    assert set(values["date"]) == {"20210104", "20210105"}
+    assert set(values["code"]) == {"sz.000001", "sz.000002"}
+    base = library.store.base_path(factor_id, version, "daily")
+    base_values = pd.read_parquet(base)
+    assert set(base_values["date"]) == {"20210104", "20210105"}

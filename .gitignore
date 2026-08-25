@@ -1,0 +1,68 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+*~
+.ipynb_checkpoints/
+
+# Secrets — do not commit. gm_token is runtime-only.
+# The two paths below currently contain live credentials; keep them
+# untracked until the secrets are moved out of the files.
+data/gm_token.txt
+scripts/build_sz_netdisk_fea.py
+docs/tunnel.md
+
+# Market data and computed panels
+data/raw_data/
+data/.cache/
+data/formulas_RL/
+data/formulas_GP/
+data/fields/**/daily/
+data/fields/**/morning/
+data/fields/**/meta/adjust_factors/
+*.fea
+*.parquet
+*.pkl
+*.pickle
+
+# Logs / job markers
+*.log
+*.pid
+
+# Factor library values (recomputable); keep factors.json + schema.sql
+factor_library/factorZoo/values/
+factor_library/factorZoo/updates/
+factor_library/factorZoo/index/
+factor_library/factorZoo/registry.db
+factor_library/factorZoo/update_reports/
+factor_library/tmp/
+
+# Model weights, train cache, backtest dumps
+mresearch/model/
+mresearch/cache/
+mresearch/logs/
+mresearch/results/
+
+# Wide feature tables exported for training
+factors/features/
+
+# AlphaGen runtime and original nested clone (history kept aside)
+fresearch/alphagen/.venv/
+fresearch/alphagen/.git.upstream-clone/
+fresearch/alphagen/logs/
+fresearch/alphagen/tb_logs/
+fresearch/alphagen/out/
+fresearch/GplearnFramework/gp_result/

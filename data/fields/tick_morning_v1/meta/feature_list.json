@@ -1,0 +1,34 @@
+{
+  "batch": "tick_morning_v1",
+  "availability": "morning",
+  "adjustment": "none",
+  "source_tick": "/home/wzw/Quant/data/raw_data/tick/fea",
+  "feature_names": [
+    "ob_bbo_imb_tw",
+    "ob_book5_imb_tw",
+    "ob_book5_imb_last",
+    "ob_book5_imb_chg",
+    "ob_book5_imb_std",
+    "ob_rel_spread_tw",
+    "ob_rel_spread_p90",
+    "ob_top1_depth_share_tw",
+    "ob_depth_slope_asym_tw",
+    "ob_microprice_dev_last",
+    "ob_quote_churn",
+    "ob_trade_imb_vol",
+    "ob_trade_imb_amount",
+    "ob_trade_dir_vol_share",
+    "ob_flow_impact_corr"
+  ],
+  "start": "2021-01-04",
+  "end": "2026-08-25",
+  "n_stocks": 2895,
+  "n_days": 1368,
+  "lookback_days": {
+    "maximum": 0
+  },
+  "tick_window": "09:30:00-11:30:00",
+  "grid_seconds": 3,
+  "state_fill": "forward",
+  "flow_fill": "zero"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "ret_1300_buy_d1_1300",
+  "execution_day": "D",
+  "signal_day": "D-1",
+  "entry": "D 13:05 bar open (proxy for 13:00 buy)",
+  "exit": "D+1 13:05 bar open (proxy for 13:00 sell)",
+  "formula": "y(D) = p_entry(D+1) / p_entry(D) - 1",
+  "date_semantics": "date is the actual execution day",
+  "column": "y",
+  "holding_window": "D 13:00 → D+1 13:00 (one full trading day)",
+  "batch": "bs5m_v2",
+  "start": "20210105",
+  "end": "20251230",
+  "n_label_days": 1210,
+  "n_stocks": 2882,
+  "valid_rate": 0.9211328794856648,
+  "adjust": "baostock foreAdjustFactor / ref(2021-01-01); IPO→listing_first",
+  "label_dir": "/home/wzw/Quant/label/label_2"
+}

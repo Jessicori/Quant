@@ -1,0 +1,527 @@
+"""Parquet 因子值存储：base 文件、按日增量和 canonical index。"""
+
+from __future__ import annotations
+
+import re
+import os
+import uuid
+from pathlib import Path
+from typing import Iterable, Sequence
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+
+from .paths import resolve_library_root
+
+
+REQUIRED_VALUE_COLUMNS = ("date", "code", "value")
+KEY_COLUMNS = ("date", "code", "factor_id", "version")
+AVAILABILITIES = frozenset({"daily", "morning"})
+
+
+class ValueStoreError(RuntimeError):
+    """因子值存储错误。"""
+
+
+def _safe_component(value: str) -> str:
+    value = str(value)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value):
+        raise ValueError(f"unsafe path component: {value!r}")
+    return value
+
+
+def _normalize_date(value: object) -> str:
+    if value is None or pd.isna(value):
+        raise ValueError("date cannot be null")
+    if isinstance(value, (int, np.integer)) and 19000000 <= int(value) <= 21000000:
+        return str(int(value))
+    text = str(value).strip()
+    if re.fullmatch(r"\d{8}", text):
+        return text
+    return pd.Timestamp(value).strftime("%Y%m%d")
+
+
+def _normalize_frame(
+    frame: pd.DataFrame,
+    *,
+    availability: str,
+    factor_id: str | None = None,
+    version: int | None = None,
+    date: str | None = None,
+) -> pd.DataFrame:
+    if availability not in AVAILABILITIES:
+        raise ValueError(f"unsupported availability={availability!r}")
+    out = frame.copy()
+    if date is not None:
+        out["date"] = date
+    missing = [column for column in REQUIRED_VALUE_COLUMNS if column not in out]
+    if missing:
+        raise ValueError(f"value frame missing columns: {', '.join(missing)}")
+    if factor_id is not None:
+        out["factor_id"] = factor_id
+    if version is not None:
+        out["version"] = int(version)
+    if "factor_id" not in out or "version" not in out:
+        raise ValueError("value frame requires factor_id and version")
+    out["date"] = [_normalize_date(value) for value in out["date"]]
+    out["code"] = out["code"].astype(str)
+    out["factor_id"] = out["factor_id"].astype(str)
+    out["version"] = out["version"].astype(int)
+    out["value"] = pd.to_numeric(out["value"], errors="coerce").astype("float32")
+    if "available_at" not in out:
+        out["available_at"] = availability
+    else:
+        out["available_at"] = out["available_at"].fillna(availability).astype(str)
+    if "quality_flag" in out:
+        out["quality_flag"] = out["quality_flag"].astype(str)
+    if out.duplicated(list(KEY_COLUMNS)).any():
+        duplicate = out.loc[out.duplicated(list(KEY_COLUMNS), keep=False), list(KEY_COLUMNS)]
+        raise ValueError(f"duplicate factor value rows: {duplicate.head().to_dict('records')}")
+    columns = ["date", "code", "factor_id", "version", "value", "available_at"]
+    if "quality_flag" in out:
+        columns.append("quality_flag")
+    return out[columns].sort_values(list(KEY_COLUMNS)).reset_index(drop=True)
+
+
+class ParquetValueStore:
+    """按 daily/morning 管理因子值的 Parquet 存储。"""
+
+    def __init__(self, root: str | Path | None = None) -> None:
+        self.root = resolve_library_root(root)
+        self.values_root = self.root / "values"
+        self.updates_root = self.root / "updates"
+        self.index_root = self.root / "index"
+        for path in (self.values_root, self.updates_root, self.index_root):
+            path.mkdir(parents=True, exist_ok=True)
+
+    def index_path(self, availability: str) -> Path:
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        return self.index_root / f"{availability}_rows.parquet"
+
+    def write_index(
+        self,
+        rows: pd.DataFrame,
+        availability: str,
+        *,
+        overwrite: bool = False,
+    ) -> Path:
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        required = {"date", "code"}
+        missing = required - set(rows.columns)
+        if missing:
+            raise ValueError(f"index frame missing columns: {sorted(missing)}")
+        out = rows.copy()
+        out["date"] = [_normalize_date(value) for value in out["date"]]
+        out["code"] = out["code"].astype(str)
+        if out.duplicated(["date", "code"]).any():
+            raise ValueError("canonical index contains duplicate date/code rows")
+        out = out.sort_values(["date", "code"]).reset_index(drop=True)
+        path = self.index_path(availability)
+        if path.exists() and not overwrite:
+            raise FileExistsError(path)
+        self._atomic_write(out, path)
+        return path
+
+    def read_index(self, availability: str) -> pd.DataFrame:
+        path = self.index_path(availability)
+        if not path.exists():
+            raise FileNotFoundError(path)
+        return pd.read_parquet(path)
+
+    def rebuild_index(self, availability: str) -> Path:
+        """Rebuild the canonical date/code index from base files and updates."""
+        values = self.read_values(availability=availability)
+        if values.empty:
+            rows = pd.DataFrame(columns=["date", "code"])
+        else:
+            rows = values[["date", "code"]].drop_duplicates()
+        return self.write_index(rows, availability, overwrite=True)
+
+    def migrate_legacy_layout(self) -> list[tuple[Path, Path]]:
+        """Move old availability= and factor_id=/version= paths to compact layout."""
+        migrated: list[tuple[Path, Path]] = []
+        old_paths = list(self.values_root.glob("availability=*/*/*.parquet"))
+        old_paths.extend(
+            self.values_root.glob("availability=*/factor_id=*/version=v*/base.parquet")
+        )
+        for old in sorted(set(old_paths)):
+            availability = next(
+                part.removeprefix("availability=")
+                for part in old.parts
+                if part.startswith("availability=")
+            )
+            if old.parent.name.startswith("version="):
+                factor_id = old.parts[-3].removeprefix("factor_id=")
+                version = old.parts[-2].removeprefix("version=")
+            else:
+                factor_id = old.parts[-2]
+                version = old.stem
+            new = self.values_root / availability / factor_id / f"{version}.parquet"
+            new.parent.mkdir(parents=True, exist_ok=True)
+            if new.exists():
+                raise FileExistsError(f"cannot migrate; destination exists: {new}")
+            os.replace(old, new)
+            try:
+                old.parent.rmdir()
+                old.parent.parent.rmdir()
+            except OSError:
+                pass
+            migrated.append((old, new))
+        for old_root in sorted(self.updates_root.glob("availability=*")):
+            availability = old_root.name.removeprefix("availability=")
+            new_root = self.updates_root / availability
+            if new_root.exists():
+                raise FileExistsError(f"cannot migrate; destination exists: {new_root}")
+            os.replace(old_root, new_root)
+        for update_root in sorted(self.updates_root.glob("*")):
+            if not update_root.is_dir():
+                continue
+            for old_day in sorted(update_root.glob("date=*")):
+                new_day = update_root / old_day.name.removeprefix("date=")
+                if new_day.exists():
+                    raise FileExistsError(f"cannot migrate; destination exists: {new_day}")
+                os.replace(old_day, new_day)
+        return migrated
+
+    def base_path(self, factor_id: str, version: int, availability: str) -> Path:
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        factor_id = _safe_component(factor_id)
+        return (
+            self.values_root
+            / availability
+            / factor_id
+            / f"v{int(version)}.parquet"
+        )
+
+    def write_base(
+        self,
+        factor_id: str,
+        version: int,
+        values: pd.DataFrame,
+        availability: str,
+        *,
+        overwrite: bool = False,
+    ) -> Path:
+        path = self.base_path(factor_id, version, availability)
+        if path.exists() and not overwrite:
+            raise FileExistsError(path)
+        out = _normalize_frame(
+            values,
+            availability=availability,
+            factor_id=factor_id,
+            version=version,
+        )
+        self._atomic_write(out, path)
+        return path
+
+    def append_daily_values(
+        self,
+        date: str,
+        values: pd.DataFrame,
+        availability: str,
+    ) -> Path:
+        """追加某个交易日的一个或多个因子值，不改写历史分区。"""
+        day = _normalize_date(date)
+        out = _normalize_frame(values, availability=availability, date=day)
+        day_dir = self.updates_root / availability / day
+        day_dir.mkdir(parents=True, exist_ok=True)
+        path = day_dir / f"part-{uuid.uuid4().hex}.parquet"
+        self._atomic_write(out, path)
+        return path
+
+    def _base_paths(
+        self,
+        factor_ids: Sequence[str] | None,
+        versions: Sequence[int] | None,
+        availability: str,
+    ) -> list[Path]:
+        root = self.values_root / availability
+        legacy_root = self.values_root / f"availability={availability}"
+        paths = sorted(
+            set(root.glob("*/*.parquet"))
+            | set(legacy_root.glob("*/*.parquet"))
+            | set(legacy_root.glob("factor_id=*/version=v*/base.parquet"))
+        )
+        if factor_ids is not None:
+            allowed = {str(item) for item in factor_ids}
+            paths = [
+                p for p in paths
+                if (
+                    p.parts[-3].removeprefix("factor_id=")
+                    if p.parent.name.startswith("version=")
+                    else p.parent.name
+                ) in allowed
+            ]
+        if versions is not None:
+            allowed_versions = {f"version=v{int(item)}" for item in versions}
+            allowed_names = {f"v{int(item)}.parquet" for item in versions}
+            paths = [
+                p for p in paths
+                if p.name in allowed_names
+                or p.parent.name in allowed_versions
+            ]
+        return paths
+
+    def _update_paths(
+        self,
+        availability: str,
+        start: str | None,
+        end: str | None,
+    ) -> list[Path]:
+        root = self.updates_root / availability
+        if not root.exists():
+            root = self.updates_root / f"availability={availability}"
+        if not root.exists():
+            return []
+        paths = sorted(
+            set(root.glob("*/part-*.parquet"))
+            | set(root.glob("date=*/part-*.parquet"))
+        )
+        if start is not None:
+            start = _normalize_date(start)
+        if end is not None:
+            end = _normalize_date(end)
+        selected: list[Path] = []
+        for path in paths:
+            day = path.parent.name.removeprefix("date=")
+            if start is not None and day < start:
+                continue
+            if end is not None and day > end:
+                continue
+            selected.append(path)
+        return selected
+
+    @staticmethod
+    def _read_paths(paths: Iterable[Path]) -> list[pd.DataFrame]:
+        frames: list[pd.DataFrame] = []
+        for path in paths:
+            if path.exists():
+                frames.append(pd.read_parquet(path))
+        return frames
+
+    def read_values(
+        self,
+        *,
+        factor_ids: Sequence[str] | None = None,
+        versions: Sequence[int] | None = None,
+        availability: str,
+        start: str | None = None,
+        end: str | None = None,
+        codes: Sequence[str] | None = None,
+    ) -> pd.DataFrame:
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        base = self._base_paths(factor_ids, versions, availability)
+        updates = self._update_paths(availability, start, end)
+        frames = self._read_paths(base)
+        frames.extend(self._read_paths(updates))
+        if not frames:
+            return pd.DataFrame(
+                columns=["date", "code", "factor_id", "version", "value", "available_at"]
+            )
+        out = pd.concat(frames, ignore_index=True)
+        out["date"] = [_normalize_date(value) for value in out["date"]]
+        out["code"] = out["code"].astype(str)
+        if start is not None:
+            out = out[out["date"] >= _normalize_date(start)]
+        if end is not None:
+            out = out[out["date"] <= _normalize_date(end)]
+        if factor_ids is not None:
+            out = out[out["factor_id"].isin({str(item) for item in factor_ids})]
+        if versions is not None:
+            out = out[out["version"].isin({int(item) for item in versions})]
+        if codes is not None:
+            out = out[out["code"].isin({str(item) for item in codes})]
+        out["_source_order"] = range(len(out))
+        out = (
+            out.sort_values("_source_order")
+            .drop_duplicates(list(KEY_COLUMNS), keep="last")
+            .drop(columns="_source_order")
+            .sort_values(list(KEY_COLUMNS))
+            .reset_index(drop=True)
+        )
+        return out
+
+    @staticmethod
+    def _parquet_may_contain_date(path: Path, date: str) -> bool:
+        """Use row-group statistics to avoid reading irrelevant date ranges."""
+        try:
+            parquet = pq.ParquetFile(path)
+            column_i = parquet.schema_arrow.get_field_index("date")
+            if column_i < 0:
+                return True
+            for row_group_i in range(parquet.metadata.num_row_groups):
+                stats = parquet.metadata.row_group(row_group_i).column(
+                    column_i
+                ).statistics
+                if stats is None or not stats.has_min_max:
+                    return True
+                minimum = _normalize_date(stats.min)
+                maximum = _normalize_date(stats.max)
+                if minimum <= date <= maximum:
+                    return True
+            return False
+        except Exception:
+            # Missing or incomplete statistics must never cause a false
+            # negative. Let Parquet's filtered reader evaluate the file.
+            return True
+
+    def existing_factor_versions_on_date(
+        self,
+        date: str,
+        availability: str,
+    ) -> dict[tuple[str, int], int]:
+        """Return deduplicated row counts by factor/version for one date.
+
+        This has the same base-plus-update, last-write-wins semantics as
+        :meth:`read_values`, but only reads row groups that can contain the
+        requested date. It is intended for daily incremental update checks.
+        """
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        day = _normalize_date(date)
+        paths = [
+            path
+            for path in self._base_paths(None, None, availability)
+            if self._parquet_may_contain_date(path, day)
+        ]
+        paths.extend(self._update_paths(availability, day, day))
+        frames: list[pd.DataFrame] = []
+        for path in paths:
+            frame = pd.read_parquet(
+                path,
+                columns=["date", "code", "factor_id", "version"],
+                filters=[("date", "==", day)],
+            )
+            if not frame.empty:
+                frames.append(frame)
+        if not frames:
+            return {}
+        values = pd.concat(frames, ignore_index=True)
+        values["date"] = [_normalize_date(value) for value in values["date"]]
+        values["code"] = values["code"].astype(str)
+        values["factor_id"] = values["factor_id"].astype(str)
+        values["version"] = values["version"].astype(int)
+        values["_source_order"] = range(len(values))
+        values = (
+            values.sort_values("_source_order")
+            .drop_duplicates(list(KEY_COLUMNS), keep="last")
+            .drop(columns="_source_order")
+        )
+        return {
+            (str(factor_id), int(version)): int(count)
+            for (factor_id, version), count in values.groupby(
+                ["factor_id", "version"], sort=False
+            ).size().items()
+        }
+
+    def compact(self, availability: str | None = None) -> int:
+        """合并增量文件到各因子 base，成功后删除对应增量文件。"""
+        availabilities = [availability] if availability else sorted(AVAILABILITIES)
+        compacted = 0
+        for avail in availabilities:
+            if avail not in AVAILABILITIES:
+                raise ValueError(f"unsupported availability={avail!r}")
+            paths = self._update_paths(avail, None, None)
+            if not paths:
+                continue
+            update_frames = self._read_paths(paths)
+            all_updates = pd.concat(update_frames, ignore_index=True)
+            groups = all_updates.groupby(["factor_id", "version"], sort=False)
+            for (factor_id, version), _ in groups:
+                existing = self.read_values(
+                    factor_ids=[str(factor_id)],
+                    versions=[int(version)],
+                    availability=avail,
+                )
+                merged = pd.concat([existing, all_updates[
+                    (all_updates["factor_id"] == factor_id)
+                    & (all_updates["version"] == version)
+                ]], ignore_index=True)
+                merged = (
+                    merged.drop_duplicates(list(KEY_COLUMNS), keep="last")
+                    .sort_values(list(KEY_COLUMNS))
+                    .reset_index(drop=True)
+                )
+                self.write_base(
+                    str(factor_id),
+                    int(version),
+                    merged,
+                    avail,
+                    overwrite=True,
+                )
+            for path in paths:
+                path.unlink(missing_ok=True)
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
+            compacted += len(paths)
+        return compacted
+
+    def validate(self) -> dict[str, object]:
+        """检查 base/updates 的 schema 和重复主键。"""
+        errors: list[str] = []
+        base_count = 0
+        update_count = 0
+        base_paths = set(self.values_root.glob("*/*/*.parquet"))
+        base_paths.update(
+            self.values_root.glob("availability=*/factor_id=*/version=v*/base.parquet")
+        )
+        base_paths.update(self.values_root.glob("availability=*/*/*.parquet"))
+        for path in sorted(base_paths):
+            try:
+                frame = pd.read_parquet(path)
+                availability = (
+                    next(
+                        part.removeprefix("availability=")
+                        for part in path.parts
+                        if part.startswith("availability=")
+                    )
+                    if any(part.startswith("availability=") for part in path.parts)
+                    else path.parts[-3]
+                )
+                _normalize_frame(
+                    frame,
+                    availability=availability,
+                    factor_id=str(frame["factor_id"].iloc[0]),
+                    version=int(frame["version"].iloc[0]),
+                )
+                base_count += 1
+            except Exception as exc:
+                errors.append(f"{path}: {type(exc).__name__}: {exc}")
+        update_paths = set(self.updates_root.glob("*/*/part-*.parquet"))
+        update_paths.update(self.updates_root.glob("availability=*/date=*/part-*.parquet"))
+        for path in sorted(update_paths):
+            try:
+                frame = pd.read_parquet(path)
+                availability = (
+                    path.parts[-3].removeprefix("availability=")
+                    if path.parts[-3].startswith("availability=")
+                    else path.parts[-3]
+                )
+                _normalize_frame(frame, availability=availability)
+                update_count += 1
+            except Exception as exc:
+                errors.append(f"{path}: {type(exc).__name__}: {exc}")
+        return {
+            "ok": not errors,
+            "base_files": base_count,
+            "update_files": update_count,
+            "errors": errors,
+        }
+
+    @staticmethod
+    def _atomic_write(frame: pd.DataFrame, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            frame.to_parquet(temp, index=False)
+            temp.replace(path)
+        finally:
+            if temp.exists():
+                temp.unlink()

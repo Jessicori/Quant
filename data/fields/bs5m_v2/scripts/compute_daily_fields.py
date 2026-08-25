@@ -1,0 +1,1 @@
+../../bs5m_v1/scripts/compute_daily_fields.py
