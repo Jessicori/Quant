@@ -42,6 +42,19 @@ def _normalize_date(value: object) -> str:
     return pd.Timestamp(value).strftime("%Y%m%d")
 
 
+def _as_date_code_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """Unique ``(date, code)`` pairs for the canonical index."""
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=["date", "code"])
+    missing = {"date", "code"} - set(frame.columns)
+    if missing:
+        raise ValueError(f"value frame missing columns: {sorted(missing)}")
+    out = frame[["date", "code"]].copy()
+    out["date"] = [_normalize_date(value) for value in out["date"]]
+    out["code"] = out["code"].astype(str)
+    return out.drop_duplicates(["date", "code"], ignore_index=True)
+
+
 def _normalize_frame(
     frame: pd.DataFrame,
     *,
@@ -132,13 +145,114 @@ class ParquetValueStore:
         return pd.read_parquet(path)
 
     def rebuild_index(self, availability: str) -> Path:
-        """Rebuild the canonical date/code index from base files and updates."""
-        values = self.read_values(availability=availability)
-        if values.empty:
-            rows = pd.DataFrame(columns=["date", "code"])
-        else:
-            rows = values[["date", "code"]].drop_duplicates()
+        """Rebuild the canonical date/code index from base files and updates.
+
+        The index is the union of ``(date, code)`` across every stored factor.
+        Only those two columns are read, and the unique set is accumulated
+        file-by-file so a full rebuild does not load value columns or
+        concatenate every factor's history into one giant frame.
+        """
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        rows = pd.DataFrame(columns=["date", "code"])
+        paths = list(self._base_paths(None, None, availability))
+        paths.extend(self._update_paths(availability, None, None))
+        for path in paths:
+            if not path.exists():
+                continue
+            chunk = pd.read_parquet(path, columns=["date", "code"])
+            if chunk.empty:
+                continue
+            rows = pd.concat(
+                [rows, _as_date_code_rows(chunk)],
+                ignore_index=True,
+            ).drop_duplicates(["date", "code"])
         return self.write_index(rows, availability, overwrite=True)
+
+    def _paths_for_date(self, date: str, availability: str) -> tuple[str, list[Path]]:
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        day = _normalize_date(date)
+        paths = [
+            path
+            for path in self._base_paths(None, None, availability)
+            if self._parquet_may_contain_date(path, day)
+        ]
+        paths.extend(self._update_paths(availability, day, day))
+        return day, paths
+
+    def date_code_rows_on_date(self, date: str, availability: str) -> pd.DataFrame:
+        """Return unique ``(date, code)`` rows stored for one execution date.
+
+        This scans only parquet files that can contain the requested date, so
+        daily index updates do not read the full historical value store.
+        """
+        day, paths = self._paths_for_date(date, availability)
+        frames: list[pd.DataFrame] = []
+        for path in paths:
+            frame = pd.read_parquet(
+                path,
+                columns=["date", "code"],
+                filters=[("date", "==", day)],
+            )
+            if not frame.empty:
+                frames.append(frame)
+        if not frames:
+            return pd.DataFrame(columns=["date", "code"])
+        rows = pd.concat(frames, ignore_index=True)
+        rows["date"] = [_normalize_date(value) for value in rows["date"]]
+        rows["code"] = rows["code"].astype(str)
+        return rows[["date", "code"]].drop_duplicates().reset_index(drop=True)
+
+    def upsert_index_for_date(self, date: str, availability: str) -> Path | None:
+        """Merge stored ``(date, code)`` for one day into the canonical index.
+
+        The row set is taken from all base and update files for that date, not
+        from the current process's newly written factors.  A crashed daily
+        update that already wrote values can therefore repair the index on
+        rerun even when every factor is ``skipped_existing``.
+
+        If the index file is missing and this date has stored values, fall
+        back to a full rebuild so historical export rows are not dropped.
+        """
+        new_rows = self.date_code_rows_on_date(date, availability)
+        path = self.index_path(availability)
+        if new_rows.empty:
+            return path if path.exists() else None
+        if not path.exists():
+            return self.rebuild_index(availability)
+        existing = self.read_index(availability)[["date", "code"]]
+        combined = pd.concat([existing, new_rows], ignore_index=True)
+        combined["date"] = [_normalize_date(value) for value in combined["date"]]
+        combined["code"] = combined["code"].astype(str)
+        combined = combined.drop_duplicates(["date", "code"])
+        return self.write_index(combined, availability, overwrite=True)
+
+    def upsert_index_from_values(
+        self,
+        values: pd.DataFrame,
+        availability: str,
+    ) -> Path:
+        """Merge ``(date, code)`` from a just-written factor into the index.
+
+        Used after promoting one candidate so ingest does not reread the whole
+        value store.  Missing index files fall back to a full rebuild, which
+        already includes the parquet written immediately before this call.
+        """
+        if availability not in AVAILABILITIES:
+            raise ValueError(f"unsupported availability={availability!r}")
+        path = self.index_path(availability)
+        if not path.exists():
+            return self.rebuild_index(availability)
+        if values is None or values.empty:
+            return path
+        new_rows = _as_date_code_rows(values)
+        if new_rows.empty:
+            return path
+        existing = self.read_index(availability)[["date", "code"]]
+        combined = pd.concat([existing, new_rows], ignore_index=True)
+        combined = _as_date_code_rows(combined)
+        return self.write_index(combined, availability, overwrite=True)
 
     def migrate_legacy_layout(self) -> list[tuple[Path, Path]]:
         """Move old availability= and factor_id=/version= paths to compact layout."""
@@ -381,15 +495,7 @@ class ParquetValueStore:
         :meth:`read_values`, but only reads row groups that can contain the
         requested date. It is intended for daily incremental update checks.
         """
-        if availability not in AVAILABILITIES:
-            raise ValueError(f"unsupported availability={availability!r}")
-        day = _normalize_date(date)
-        paths = [
-            path
-            for path in self._base_paths(None, None, availability)
-            if self._parquet_may_contain_date(path, day)
-        ]
-        paths.extend(self._update_paths(availability, day, day))
+        day, paths = self._paths_for_date(date, availability)
         frames: list[pd.DataFrame] = []
         for path in paths:
             frame = pd.read_parquet(

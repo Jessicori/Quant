@@ -79,7 +79,7 @@ class FactorLibrary:
                 values,
                 availability,
             )
-            self.store.rebuild_index(availability)
+            self.store.upsert_index_from_values(values, availability)
             completed = self.registry.complete_promotion(
                 factor_id,
                 version,
@@ -118,6 +118,10 @@ class FactorLibrary:
         if rebuild_index:
             self.store.rebuild_index(availability)
         return path
+
+    def upsert_index_for_date(self, date: str, availability: str) -> Path | None:
+        """Merge one execution date's stored date/code pairs into the index."""
+        return self.store.upsert_index_for_date(date, availability)
 
     def compact_updates(
         self,

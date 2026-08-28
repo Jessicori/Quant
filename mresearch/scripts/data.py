@@ -202,10 +202,13 @@ class FeatureLabelStore:
         """
         按日截面拼样本，供 XGB rank 使用。
 
+        分档前与 MLP 相同：截面 MAD 截断再 zscore（`made_k`）。极端收益并列，
+        最高/最低档不再按「谁更疯」排序。验证 IC 仍用返回的原始 y。
+
         Returns
         -------
         x : (N, F)
-        y_rel : (N,) int32，日内收益分档 relevance（0..bins-1，越高收益越高）
+        y_rel : (N,) int32，y_norm 日内分档 relevance（0..bins-1，越高越好）
         groups : 每个交易日的样本数
         y_raw : (N,) 原始 label
         """
@@ -218,7 +221,8 @@ class FeatureLabelStore:
                 continue
             fea = self.get_normalized_fea(date, codes)
             y = self.label_panel.loc[date].reindex(codes).astype(float)
-            pct = y.rank(method="average", pct=True)
+            y_norm = normalize_label_series(y, k=self.made_k)
+            pct = y_norm.rank(method="average", pct=True)
             rel = np.floor(pct * relevance_bins).astype(np.int32)
             rel = np.clip(rel, 0, relevance_bins - 1)
             xs.append(fea.values)

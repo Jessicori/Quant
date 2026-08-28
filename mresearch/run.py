@@ -13,7 +13,8 @@
   resnet  input → BN → Linear → 256
           → ResBlock(256→128) → ResBlock(128→64)
           → Dropout(0.2) → Linear → 1
-  xgb     截面 F* → XGBRanker(rank:pairwise)，按日 group，收益分档 relevance
+  xgb     截面 F* → XGBRanker(rank:pairwise)，按日 group；
+          标签先 MAD+zscore 再分档（与 MLP 训练 y 相同）。GPU 请单卡 --no-parallel
 
 测试区间: 2024–2025 共 8 个季度（滚动 4 折验证集成）
 

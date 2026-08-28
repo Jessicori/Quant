@@ -197,7 +197,8 @@ factor_library/factorZoo/audit_reports/completeness_latest.json
   文件或复权因子缺失时，报告并跳过该因子；
 - `morning` 因子只读取 `T` 日早盘 raw/field 数据；缺失时报告并跳过；
 - 该因子当前版本在 `T` 日已有值时直接跳过，不重复写入；
-- 结果写入增量目录并刷新对应 availability 索引，逐因子报告写入：
+- 结果写入增量目录，并用当天已落盘的 `(date, code)` 并入索引（不扫描全历史）；
+  索引文件缺失且当天已有值时回退全量重建。逐因子报告写入：
 
   ```text
   factor_library/factorZoo/update_reports/{YYYYMMDD}.json

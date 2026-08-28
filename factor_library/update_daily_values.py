@@ -6,7 +6,8 @@ Examples:
 
 The job only evaluates active factors lacking values for the requested date.
 Daily factors use the prior trading date from the trade calendar; morning
-factors use the requested execution date's morning sources.
+factors use the requested execution date's morning sources.  After writes, the
+canonical date/code index is updated from stored values for that date only.
 """
 
 from __future__ import annotations
@@ -157,7 +158,6 @@ def update_daily_values(
     library = FactorLibrary(library_root)
     active_factors = library.list_factors(status="active")
     results: list[dict[str, Any]] = []
-    updated_availabilities: set[str] = set()
     existing_rows_by_availability: dict[str, dict[tuple[str, int], int]] = {}
 
     for record in active_factors:
@@ -262,13 +262,17 @@ def update_daily_values(
             availability,
             rebuild_index=False,
         )
-        updated_availabilities.add(availability)
         factor_result.update({"status": "updated", "value_rows": int(len(eligible))})
         results.append(factor_result)
 
+    # Refresh the export row set from stored values for this date, not from
+    # this run's "updated" factors.  Rerunning after a crash (all factors
+    # skipped_existing) still picks up codes written by the interrupted job.
     index_paths: dict[str, str] = {}
-    for availability in sorted(updated_availabilities):
-        index_paths[availability] = str(library.store.rebuild_index(availability))
+    for availability in sorted({str(record["availability"]) for record in active_factors}):
+        path = library.store.upsert_index_for_date(target_day, availability)
+        if path is not None:
+            index_paths[availability] = str(path)
 
     report = {
         "execution_date": _date_iso(target_day),

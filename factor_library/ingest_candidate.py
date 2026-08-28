@@ -292,6 +292,10 @@ def ingest_tmp_candidates(
     Existing candidates are skipped so an interrupted batch can be resumed by
     rerunning the same command.  Per-candidate failures are recorded and do
     not prevent later candidates from being processed.
+
+    Each successful promote incrementally unions that factor's ``(date, code)``
+    into the canonical index.  After the batch finishes, daily and morning
+    indexes are rebuilt from all stored files so the union matches disk.
     """
     tmp_root = Path(tmp_root).expanduser().resolve()
     raw_root = raw_root or quant_root / "data" / "raw_data"
@@ -354,6 +358,16 @@ def ingest_tmp_candidates(
         result["seconds"] = round(time.perf_counter() - started, 1)
         results.append(result)
 
+    library = FactorLibrary(library_root)
+    index_rebuild: dict[str, Any] = {}
+    for availability in ("daily", "morning"):
+        started_idx = time.perf_counter()
+        print(f"[index] rebuilding {availability}", flush=True)
+        path = library.store.rebuild_index(availability)
+        elapsed = round(time.perf_counter() - started_idx, 1)
+        index_rebuild[availability] = {"path": str(path), "seconds": elapsed}
+        print(f"[index] rebuilt {availability} in {elapsed}s -> {path}", flush=True)
+
     summary = {
         "tmp_root": str(tmp_root),
         "calculation_window": {
@@ -361,6 +375,7 @@ def ingest_tmp_candidates(
             "end": resolved_calc_end,
         },
         "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "index_rebuild": index_rebuild,
         "results": results,
         "counts": {
             status: sum(result["status"] == status for result in results)

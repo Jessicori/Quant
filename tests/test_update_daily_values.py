@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from factor_library.export import export_fea
 from factor_library.library import FactorLibrary
 from factor_library.update_daily_values import update_daily_values
 
@@ -16,11 +17,21 @@ def _write_calendar(root: Path) -> Path:
     return path
 
 
-def _create_active_factor(root: Path, *, availability: str) -> tuple[FactorLibrary, dict]:
-    library = FactorLibrary(root / "factorZoo")
-    candidate_id = f"TMP-TEST-{availability.upper()}"
+def _create_active_factor(
+    root: Path,
+    *,
+    availability: str,
+    factor_id: str = "FLTEST001",
+    candidate_suffix: str | None = None,
+    library: FactorLibrary | None = None,
+    codes: list[str] | None = None,
+    date: str = "20210104",
+) -> tuple[FactorLibrary, dict]:
+    library = library or FactorLibrary(root / "factorZoo")
+    suffix = candidate_suffix or f"{availability.upper()}-{factor_id}"
+    candidate_id = f"TMP-TEST-{suffix}"
     metadata = {
-        "name": f"sample-{availability}",
+        "name": f"sample-{availability}-{factor_id}",
         "formula": "close",
         "source_type": "manual",
         "raw_data": "1d",
@@ -35,16 +46,17 @@ def _create_active_factor(root: Path, *, availability: str) -> tuple[FactorLibra
         config={},
         passed=True,
     )
+    codes = codes or ["sz.000001"]
     return (
         library,
         library.promote_candidate(
             candidate_id,
-            "FLTEST001",
+            factor_id,
             pd.DataFrame(
                 {
-                    "date": ["20210104"],
-                    "code": ["sz.000001"],
-                    "value": [1.0],
+                    "date": [date] * len(codes),
+                    "code": list(codes),
+                    "value": [1.0] * len(codes),
                 }
             ),
         ),
@@ -213,3 +225,154 @@ def test_compact_updates_merges_into_base_and_clears_parts(tmp_path: Path) -> No
     base = library.store.base_path(factor_id, version, "daily")
     base_values = pd.read_parquet(base)
     assert set(base_values["date"]) == {"20210104", "20210105"}
+
+
+def _restore_index_to_dates(library: FactorLibrary, availability: str, dates: set[str]) -> None:
+    index = library.store.read_index(availability)
+    index = index[index["date"].astype(str).isin(dates)][["date", "code"]]
+    library.store.write_index(index, availability, overwrite=True)
+
+
+def test_daily_update_upserts_index_without_dropping_history(tmp_path: Path) -> None:
+    library, _ = _create_active_factor(tmp_path, availability="daily")
+    _write_raw_source(tmp_path, availability="daily", day="20210101")
+    _write_raw_source(tmp_path, availability="daily", day="20210104")
+    report = update_daily_values(
+        "2021-01-05",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+
+    assert report["counts"]["updated"] == 1
+    index = library.store.read_index("daily")
+    assert set(index["date"]) == {"20210104", "20210105"}
+    assert set(index.loc[index["date"] == "20210105", "code"]) == {"sz.000001"}
+
+
+def test_rerun_after_interrupted_index_refresh_keeps_all_stored_codes(
+    tmp_path: Path,
+) -> None:
+    library, first = _create_active_factor(tmp_path, availability="daily")
+    _, second = _create_active_factor(
+        tmp_path,
+        availability="daily",
+        factor_id="FLTEST002",
+        library=library,
+        codes=["sz.000001"],
+    )
+    library.append_daily_values(
+        "20210105",
+        pd.DataFrame(
+            {
+                "date": ["20210105"],
+                "code": ["sz.000001"],
+                "factor_id": [first["factor_id"]],
+                "version": [first["version"]],
+                "value": [2.0],
+            }
+        ),
+        "daily",
+        rebuild_index=False,
+    )
+    library.append_daily_values(
+        "20210105",
+        pd.DataFrame(
+            {
+                "date": ["20210105", "20210105"],
+                "code": ["sz.000001", "sz.000002"],
+                "factor_id": [second["factor_id"], second["factor_id"]],
+                "version": [second["version"], second["version"]],
+                "value": [3.0, 4.0],
+            }
+        ),
+        "daily",
+        rebuild_index=False,
+    )
+    _restore_index_to_dates(library, "daily", {"20210104"})
+    assert "20210105" not in set(library.store.read_index("daily")["date"])
+
+    report = update_daily_values(
+        "20210105",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+    assert report["counts"]["skipped_existing"] == 2
+    assert report["counts"]["updated"] == 0
+
+    index = library.store.read_index("daily")
+    assert set(index["date"]) == {"20210104", "20210105"}
+    assert set(index.loc[index["date"] == "20210105", "code"]) == {
+        "sz.000001",
+        "sz.000002",
+    }
+
+    wide = export_fea(
+        library,
+        members=[
+            (first["factor_id"], first["version"]),
+            (second["factor_id"], second["version"]),
+        ],
+        availability="daily",
+        start="20210105",
+        end="20210105",
+    )
+    assert set(wide["code"]) == {"sz.000001", "sz.000002"}
+    assert wide.loc[wide["code"] == "sz.000002", "F002"].tolist() == [4.0]
+
+
+def test_missing_index_falls_back_to_full_rebuild(tmp_path: Path) -> None:
+    library, active = _create_active_factor(tmp_path, availability="daily")
+    library.append_daily_values(
+        "20210105",
+        pd.DataFrame(
+            {
+                "date": ["20210105"],
+                "code": ["sz.000003"],
+                "factor_id": [active["factor_id"]],
+                "version": [active["version"]],
+                "value": [8.0],
+            }
+        ),
+        "daily",
+        rebuild_index=False,
+    )
+    library.store.index_path("daily").unlink()
+
+    report = update_daily_values(
+        "20210105",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+    assert report["counts"]["skipped_existing"] == 1
+
+    index = library.store.read_index("daily")
+    assert set(index["date"]) == {"20210104", "20210105"}
+    assert set(index.loc[index["date"] == "20210105", "code"]) == {"sz.000003"}
+
+
+def test_incremental_index_upsert_does_not_scan_full_history(
+    tmp_path: Path, monkeypatch
+) -> None:
+    library, _ = _create_active_factor(tmp_path, availability="daily")
+    _write_raw_source(tmp_path, availability="daily", day="20210101")
+    _write_raw_source(tmp_path, availability="daily", day="20210104")
+
+    def _forbid_full_read(self, *args, **kwargs):
+        raise AssertionError("read_values must not run during incremental index upsert")
+
+    monkeypatch.setattr(
+        "factor_library.store.ParquetValueStore.read_values",
+        _forbid_full_read,
+    )
+    report = update_daily_values(
+        "2021-01-05",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+    assert report["counts"]["updated"] == 1
+    index = library.store.read_index("daily")
+    assert set(index["date"]) == {"20210104", "20210105"}

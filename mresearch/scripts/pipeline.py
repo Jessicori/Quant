@@ -196,9 +196,11 @@ def run_pipeline(cfg: Config) -> pd.DataFrame:
     elif is_xgb_arch(cfg.arch):
         print(
             f"[cfg] xgb objective={cfg.xgb_objective} relevance_bins={cfg.xgb_relevance_bins} "
+            f"rank_label=MAD+zscore(k={cfg.made_k}) "
             f"n_estimators={cfg.xgb_n_estimators} "
             f"max_depth={cfg.xgb_max_depth} lr={cfg.xgb_learning_rate} "
             f"subsample={cfg.xgb_subsample} colsample={cfg.xgb_colsample_bytree} "
+            f"min_child={cfg.xgb_min_child_weight} reg_lambda={cfg.xgb_reg_lambda} "
             f"early_stopping={cfg.xgb_early_stopping_rounds}"
         )
 

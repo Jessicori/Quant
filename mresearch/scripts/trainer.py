@@ -59,12 +59,12 @@ def train_one_fold_xgb(
     *,
     device: str,
     n_estimators: int = 500,
-    max_depth: int = 6,
-    learning_rate: float = 0.05,
-    subsample: float = 0.8,
-    colsample_bytree: float = 0.8,
-    min_child_weight: float = 1.0,
-    reg_lambda: float = 1.0,
+    max_depth: int = 4,
+    learning_rate: float = 0.03,
+    subsample: float = 0.7,
+    colsample_bytree: float = 0.3,
+    min_child_weight: float = 20.0,
+    reg_lambda: float = 3.0,
     early_stopping_rounds: int = 50,
     n_jobs: int = -1,
     seed: int = 42,
@@ -75,10 +75,14 @@ def train_one_fold_xgb(
     top_weight: float = 10.0,
     tag: str = "",
 ) -> object:
-    """按日 group → XGBRanker(rank:pairwise) + NDCG early stop → joblib 落盘。"""
+    """按日 group → XGBRanker(rank:pairwise) + NDCG early stop → joblib 落盘。
+
+    训练 relevance 来自 MAD+zscore 后的日内分档；valid IC 仍对原始 y。
+    """
     prefix = f"{tag} " if tag else ""
     print(
-        f"{prefix}pack train_days={len(train_dates)} valid_days={len(valid_dates)} ...",
+        f"{prefix}pack train_days={len(train_dates)} valid_days={len(valid_dates)} "
+        f"label=MAD+zscore(k={store.made_k}) rank bins={relevance_bins} ...",
         flush=True,
     )
     x_train, y_train, train_groups, _ = store.get_xy_multi_grouped(
@@ -94,7 +98,10 @@ def train_one_fold_xgb(
     print(
         f"{prefix}X_train={x_train.shape} groups={len(train_groups)} "
         f"X_valid={x_valid.shape} groups={len(valid_groups)} "
-        f"objective={objective} bins={relevance_bins} device={device}",
+        f"objective={objective} bins={relevance_bins} device={device} "
+        f"depth={max_depth} lr={learning_rate} subsample={subsample} "
+        f"colsample={colsample_bytree} min_child={min_child_weight} "
+        f"reg_lambda={reg_lambda}",
         flush=True,
     )
 

@@ -228,11 +228,31 @@ def _value_series(values: pd.DataFrame, column: str) -> pd.Series:
     return pd.to_numeric(series, errors="coerce").astype("float32")
 
 
-def _assign_column(keyed: pd.DataFrame, column: str, series: pd.Series) -> None:
-    if series.empty:
-        keyed[column] = np.float32("nan")
-        return
-    keyed[column] = series.reindex(keyed.index).astype("float32")
+def _series_on_index(index: pd.Index, column: str, series: pd.Series | None) -> pd.Series:
+    """Align one factor onto the canonical ``(date, code)`` index as float32."""
+    if series is None or series.empty:
+        aligned = pd.Series(np.float32("nan"), index=index, dtype="float32")
+    else:
+        aligned = pd.to_numeric(series.reindex(index), errors="coerce").astype("float32")
+    aligned.name = column
+    return aligned
+
+
+def _assemble_wide(
+    index: pd.Index,
+    columns: Sequence[str],
+    series_by_column: dict[str, pd.Series],
+) -> pd.DataFrame:
+    """Build the F* block in one concat so the frame is not fragmented."""
+    if not columns:
+        return pd.DataFrame(index=index)
+    pieces = [
+        _series_on_index(index, column, series_by_column.get(column))
+        for column in columns
+    ]
+    wide = pd.concat(pieces, axis=1)
+    wide.index = index
+    return wide.astype("float32")
 
 
 def _wide_from_long(
@@ -289,6 +309,9 @@ def export_library_features(
         f"index_rows={len(keyed)} mode={'single-day' if single_day else 'range'}"
     )
 
+    factor_columns = [item["column_name"] for item in members]
+    series_by_column: dict[str, pd.Series] = {}
+
     if single_day:
         values = _load_member_values(library, members, start, end)
         wide = _wide_from_long(values, members)
@@ -296,14 +319,10 @@ def export_library_features(
             keyed = pd.DataFrame(index=wide.index)
             keyed.index.names = ["date", "code"]
             print(f"[warn] canonical index empty; using value keys rows={len(keyed)}")
-        for column in [item["column_name"] for item in members]:
-            if column in wide.columns:
-                _assign_column(keyed, column, wide[column])
-            else:
-                keyed[column] = np.float32("nan")
+        series_by_column = {
+            column: wide[column] for column in factor_columns if column in wide.columns
+        }
     else:
-        pending: dict[str, pd.Series] = {}
-        use_value_keys = rows.empty
         for i, item in enumerate(members, start=1):
             factor_id = item["factor_id"]
             column = item["column_name"]
@@ -330,13 +349,13 @@ def export_library_features(
                     & (values["version"].astype(int) == item["version"])
                 ]
                 values = _last_write_wins(values)
-            series = _value_series(values, column)
-            if use_value_keys:
-                pending[column] = series
-                continue
-            _assign_column(keyed, column, series)
-        if pending:
-            indexes = [series.index for series in pending.values() if not series.empty]
+            series_by_column[column] = _value_series(values, column)
+        if rows.empty:
+            indexes = [
+                series.index
+                for series in series_by_column.values()
+                if not series.empty
+            ]
             if indexes:
                 union = indexes[0]
                 for index in indexes[1:]:
@@ -346,15 +365,8 @@ def export_library_features(
                 print(
                     f"[warn] canonical index empty; using value keys rows={len(keyed)}"
                 )
-            for column, series in pending.items():
-                _assign_column(keyed, column, series)
 
-    factor_columns = [item["column_name"] for item in members]
-    for column in factor_columns:
-        if column not in keyed:
-            keyed[column] = np.float32("nan")
-        keyed[column] = pd.to_numeric(keyed[column], errors="coerce").astype("float32")
-    keyed = keyed.reindex(columns=factor_columns)
+    keyed = _assemble_wide(keyed.index, factor_columns, series_by_column)
     columns = ["date", "code"] + factor_columns
     out = keyed.reset_index()[columns].sort_values(["date", "code"]).reset_index(
         drop=True

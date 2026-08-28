@@ -29,16 +29,18 @@ class Config:
     resnet_stem: int = 256
     resnet_dims: List[int] = field(default_factory=lambda: [128, 64])
     resnet_dropout: float = 0.2
-    # XGB: 截面 F* → rank:pairwise；按日 group；label 为日内收益分档 relevance
+    # XGB: 截面 F* → rank:pairwise；按日 group
+    # 分档前标签与 MLP 相同：MAD(k=made_k) 截断再 zscore，再切成 relevance
+    # 超参面向 ~200 维、多窗口共线（旧 40 维是 depth=6 / colsample=0.8 / min_child=1）
     xgb_objective: str = "rank:pairwise"
     xgb_relevance_bins: int = 31
     xgb_n_estimators: int = 500
-    xgb_max_depth: int = 6
-    xgb_learning_rate: float = 0.05
-    xgb_subsample: float = 0.8
-    xgb_colsample_bytree: float = 0.8
-    xgb_min_child_weight: float = 1.0
-    xgb_reg_lambda: float = 1.0
+    xgb_max_depth: int = 4
+    xgb_learning_rate: float = 0.03
+    xgb_subsample: float = 0.7
+    xgb_colsample_bytree: float = 0.3
+    xgb_min_child_weight: float = 20.0
+    xgb_reg_lambda: float = 3.0
     xgb_early_stopping_rounds: int = 50
     xgb_n_jobs: int = -1
 
