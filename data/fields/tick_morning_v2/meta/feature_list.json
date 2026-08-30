@@ -1,0 +1,42 @@
+{
+  "batch": "tick_morning_v2",
+  "availability": "morning",
+  "adjustment": "none",
+  "source_tick": "/home/wzw/Quant/data/raw_data/tick/fea",
+  "feature_names": [
+    "auc_px_ret_pre20",
+    "auc_px_range_pre20",
+    "auc_px_rev_up",
+    "auc_px_rev_dn",
+    "auc_px_jump_std",
+    "auc_px_jump_lock",
+    "auc_bid_add_rate_pre20",
+    "auc_bid_cnl_rate_pre20",
+    "auc_bid_net_rate_pre20",
+    "auc_ask_add_rate_pre20",
+    "auc_ask_cnl_rate_pre20",
+    "auc_ask_net_rate_pre20",
+    "auc_bid_cnl_rate_lock",
+    "auc_ask_cnl_rate_lock",
+    "auc_px_ret_2025",
+    "auc_px_rev_up_2025",
+    "auc_px_rev_dn_2025",
+    "auc_px_jump_open",
+    "auc_bid_add_rate_2025",
+    "auc_ask_add_rate_2025",
+    "auc_add_imb_2025",
+    "auc_unmatch_imb_2025",
+    "auc_bid_add_rate_open",
+    "auc_ask_add_rate_open",
+    "auc_add_imb_open",
+    "auc_open_vol_share_am"
+  ],
+  "lookback_days": {
+    "maximum": 0
+  },
+  "tick_window": "09:15:00-11:30:00",
+  "auction_window": "09:15:00-09:25:00",
+  "grid_seconds": null,
+  "state_fill": "none",
+  "flow_fill": "none"
+}

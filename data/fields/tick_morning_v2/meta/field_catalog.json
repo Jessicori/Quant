@@ -1,0 +1,163 @@
+{
+  "batch": "tick_morning_v2",
+  "adjustment": "none",
+  "formula_convention": "SZSE open-call snapshots 09:15:00-09:25:00 plus morning cumulative volume through 11:30:00. No 3-second grid and no forward fill: only published ticks. Before 09:25 the indicative match is a1=b1 with matched volume M=a1_v; unmatched buy/sell sit in b2_v/a2_v. The lock tick is the first snapshot at or after 09:20. The open tick is the first snapshot in [09:25, 09:30): main-board and SME opens use price and last_volume (the book is already a spread); ChiNext often still publishes an indicative a1=b1 snapshot at 09:25 with price=last_volume=0, in which case P_open=a1, M_open=a1_v, and unmatched stays in a2_v/b2_v. A 09:30 continuous print is never used as the call open. A decline in M before 09:20 is treated as a cancel even when the indicative price moves. After 09:20 cancels are illegal, so M declines are ignored. Add/cancel side uses the sign of the indicative-price change, with unmatched residuals only when the price is unchanged. Rates in 09:15-09:20 divide by M at lock; rates in 09:20-09:25 divide by M_open. Last-second fields sum the final two published steps. Provider trade_type is never used. All prices and quantities are raw/unadjusted.",
+  "fields": {
+    "auc_px_ret_pre20": {
+      "category": "auction_price",
+      "formula": "P_lock/P_start-1",
+      "lookback": 0,
+      "meaning": "09:15 至 09:20 锁定量的虚拟开盘价收益。"
+    },
+    "auc_px_range_pre20": {
+      "category": "auction_price",
+      "formula": "(P_max-P_min)/P_start",
+      "lookback": 0,
+      "meaning": "09:15 至 09:20 前虚拟开盘价振幅，相对时段起点价。"
+    },
+    "auc_px_rev_up": {
+      "category": "auction_price",
+      "formula": "max(P_max-P_lock,0)/P_start",
+      "lookback": 0,
+      "meaning": "09:20 前冲高后相对锁定价的回吐。"
+    },
+    "auc_px_rev_dn": {
+      "category": "auction_price",
+      "formula": "max(P_lock-P_min,0)/P_start",
+      "lookback": 0,
+      "meaning": "09:20 前探底后相对锁定价的回抽。"
+    },
+    "auc_px_jump_std": {
+      "category": "auction_price",
+      "formula": "Std((P_{m+1}-P_m)/P_m, m=15..19)",
+      "lookback": 0,
+      "meaning": "09:15–09:20 各分钟虚拟价跳变的标准差；缺分钟前值填充。"
+    },
+    "auc_px_jump_lock": {
+      "category": "auction_price",
+      "formula": "(P_lock-P_19)/P_19",
+      "lookback": 0,
+      "meaning": "09:19 末至 09:20 锁定 tick 的虚拟价跳变。"
+    },
+    "auc_bid_add_rate_pre20": {
+      "category": "auction_bid",
+      "formula": "Sum(bid_add)/M_lock",
+      "lookback": 0,
+      "meaning": "09:15–09:20 撮合量上升且归为加买的量，相对锁定撮合量。"
+    },
+    "auc_bid_cnl_rate_pre20": {
+      "category": "auction_bid",
+      "formula": "Sum(bid_cnl)/M_lock",
+      "lookback": 0,
+      "meaning": "09:15–09:20 撮合量下降且归为撤买的量，相对锁定撮合量。"
+    },
+    "auc_bid_net_rate_pre20": {
+      "category": "auction_bid",
+      "formula": "(Sum(bid_add)-Sum(bid_cnl))/M_lock",
+      "lookback": 0,
+      "meaning": "09:15–09:20 买侧净挂（加买−撤买），相对锁定撮合量。"
+    },
+    "auc_ask_add_rate_pre20": {
+      "category": "auction_ask",
+      "formula": "Sum(ask_add)/M_lock",
+      "lookback": 0,
+      "meaning": "09:15–09:20 撮合量上升且归为加卖的量，相对锁定撮合量。"
+    },
+    "auc_ask_cnl_rate_pre20": {
+      "category": "auction_ask",
+      "formula": "Sum(ask_cnl)/M_lock",
+      "lookback": 0,
+      "meaning": "09:15–09:20 撮合量下降且归为撤卖的量，相对锁定撮合量。"
+    },
+    "auc_ask_net_rate_pre20": {
+      "category": "auction_ask",
+      "formula": "(Sum(ask_add)-Sum(ask_cnl))/M_lock",
+      "lookback": 0,
+      "meaning": "09:15–09:20 卖侧净挂（加卖−撤卖），相对锁定撮合量。"
+    },
+    "auc_bid_cnl_rate_lock": {
+      "category": "auction_lock",
+      "formula": "(bid_cnl_{n-1}+bid_cnl_n)/M_lock",
+      "lookback": 0,
+      "meaning": "锁定 tick 前两跳撤买量相对锁定撮合量；撮合价下跌（或价不变时未匹配卖增加）记撤买。"
+    },
+    "auc_ask_cnl_rate_lock": {
+      "category": "auction_lock",
+      "formula": "(ask_cnl_{n-1}+ask_cnl_n)/M_lock",
+      "lookback": 0,
+      "meaning": "锁定 tick 前两跳撤卖量相对锁定撮合量；撮合价上涨（或价不变时未匹配买增加）记撤卖。"
+    },
+    "auc_px_ret_2025": {
+      "category": "auction_price",
+      "formula": "P_open/P_lock-1",
+      "lookback": 0,
+      "meaning": "09:20 锁定虚拟价至 09:25 开盘价的收益。主板/中小板用成交价；创业板 09:25 仍为指示盘口时用 a1。"
+    },
+    "auc_px_rev_up_2025": {
+      "category": "auction_price",
+      "formula": "max(P_max_2025-P_open,0)/P_lock",
+      "lookback": 0,
+      "meaning": "09:20–09:25 冲高后相对开盘价的回吐。"
+    },
+    "auc_px_rev_dn_2025": {
+      "category": "auction_price",
+      "formula": "max(P_open-P_min_2025,0)/P_lock",
+      "lookback": 0,
+      "meaning": "09:20–09:25 探底后相对开盘价的回抽。"
+    },
+    "auc_px_jump_open": {
+      "category": "auction_price",
+      "formula": "(P_open-P_24)/P_24",
+      "lookback": 0,
+      "meaning": "09:24 末虚拟价至 09:25 开盘价的跳变。"
+    },
+    "auc_bid_add_rate_2025": {
+      "category": "auction_bid",
+      "formula": "Sum(bid_add)/M_open",
+      "lookback": 0,
+      "meaning": "09:20–09:25 撮合量上升且归为加买的量，相对开盘撮合量。不可撤单。"
+    },
+    "auc_ask_add_rate_2025": {
+      "category": "auction_ask",
+      "formula": "Sum(ask_add)/M_open",
+      "lookback": 0,
+      "meaning": "09:20–09:25 撮合量上升且归为加卖的量，相对开盘撮合量。不可撤单。"
+    },
+    "auc_add_imb_2025": {
+      "category": "auction_flow",
+      "formula": "(Sum(bid_add)-Sum(ask_add))/M_open",
+      "lookback": 0,
+      "meaning": "09:20–09:25 加买相对加卖的净额，相对开盘撮合量。"
+    },
+    "auc_unmatch_imb_2025": {
+      "category": "auction_unmatch",
+      "formula": "(Ub_last-Ua_last)/M_open",
+      "lookback": 0,
+      "meaning": "09:25 前最后一张竞价快照的净未匹配（买减卖）相对开盘撮合量。"
+    },
+    "auc_bid_add_rate_open": {
+      "category": "auction_open",
+      "formula": "(bid_add_{n-1}+bid_add_n)/M_open",
+      "lookback": 0,
+      "meaning": "开盘 tick 前两跳加买量相对开盘撮合量。"
+    },
+    "auc_ask_add_rate_open": {
+      "category": "auction_open",
+      "formula": "(ask_add_{n-1}+ask_add_n)/M_open",
+      "lookback": 0,
+      "meaning": "开盘 tick 前两跳加卖量相对开盘撮合量。"
+    },
+    "auc_add_imb_open": {
+      "category": "auction_open",
+      "formula": "(bid_add_{n-1}+bid_add_n-ask_add_{n-1}-ask_add_n)/M_open",
+      "lookback": 0,
+      "meaning": "开盘 tick 前两跳加单净失衡，相对开盘撮合量。"
+    },
+    "auc_open_vol_share_am": {
+      "category": "auction_volume",
+      "formula": "M_open/V_am",
+      "lookback": 0,
+      "meaning": "集合竞价开盘撮合量占上午累计成交量的比重。主板/中小板 M_open 为 09:25 last_volume；创业板 09:25 仍为指示盘口时用 a1_v。分母为 11:30 及之前最后一张 tick 的 cum_volume。"
+    }
+  }
+}
