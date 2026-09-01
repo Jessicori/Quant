@@ -38,5 +38,9 @@
   "auction_window": "09:15:00-09:25:00",
   "grid_seconds": null,
   "state_fill": "none",
-  "flow_fill": "none"
+  "flow_fill": "none",
+  "start": "2021-01-04",
+  "end": "2026-08-31",
+  "n_stocks": 2893,
+  "n_days": 1372
 }

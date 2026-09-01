@@ -367,20 +367,73 @@ class Ref(RollingOperator):
         ...
 
 
+def _rolling_finite_mask(operand: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    """Per-window finite mask, valid count, and sparse-ok flag.
+
+    Sparse-ok means NaN days <= ceil(W/2) and at least one finite value.
+    """
+    window = int(operand.shape[-1])
+    max_nan = (window + 1) // 2
+    valid = ~operand.isnan()
+    n_ok = valid.sum(dim=-1)
+    n_nan = n_ok.new_full(n_ok.shape, window) - n_ok
+    sparse_ok = (n_nan <= max_nan) & (n_ok > 0)
+    return valid, n_ok, sparse_ok
+
+
+def _where_or_nan(ok: Tensor, value: Tensor) -> Tensor:
+    return torch.where(ok, value, torch.full_like(value, float("nan")))
+
+
+def _rolling_mean_skip_nan(operand: Tensor) -> Tensor:
+    """Mean over the last dim, skipping NaNs when they are at most ceil(W/2)."""
+    valid, n_ok, sparse_ok = _rolling_finite_mask(operand)
+    filled = torch.where(valid, operand, torch.zeros_like(operand))
+    mean = filled.sum(dim=-1) / n_ok.clamp(min=1).to(dtype=operand.dtype)
+    return _where_or_nan(sparse_ok, mean)
+
+
+def _rolling_sum_skip_nan(operand: Tensor) -> Tensor:
+    """Sum of finite days when NaNs are at most ceil(W/2); otherwise NaN."""
+    valid, _, sparse_ok = _rolling_finite_mask(operand)
+    filled = torch.where(valid, operand, torch.zeros_like(operand))
+    return _where_or_nan(sparse_ok, filled.sum(dim=-1))
+
+
+def _rolling_var_skip_nan(operand: Tensor) -> Tensor:
+    """Unbiased variance of finite days (divide by k-1); need k>=2 and NaNs<=ceil(W/2)."""
+    valid, n_ok, sparse_ok = _rolling_finite_mask(operand)
+    ok = sparse_ok & (n_ok >= 2)
+    filled = torch.where(valid, operand, torch.zeros_like(operand))
+    mean = filled.sum(dim=-1) / n_ok.clamp(min=1).to(dtype=operand.dtype)
+    centered = torch.where(valid, operand - mean.unsqueeze(-1), torch.zeros_like(operand))
+    denom = (n_ok - 1).clamp(min=1).to(dtype=operand.dtype)
+    var = (centered ** 2).sum(dim=-1) / denom
+    return _where_or_nan(ok, var)
+
+
+def _rolling_std_skip_nan(operand: Tensor) -> Tensor:
+    return _rolling_var_skip_nan(operand).sqrt()
+
+
 class Mean(RollingOperator):
-    def _apply(self, operand: Tensor) -> Tensor: return operand.mean(dim=-1)
+    def _apply(self, operand: Tensor) -> Tensor:
+        return _rolling_mean_skip_nan(operand)
 
 
 class Sum(RollingOperator):
-    def _apply(self, operand: Tensor) -> Tensor: return operand.sum(dim=-1)
+    def _apply(self, operand: Tensor) -> Tensor:
+        return _rolling_sum_skip_nan(operand)
 
 
 class Std(RollingOperator):
-    def _apply(self, operand: Tensor) -> Tensor: return operand.std(dim=-1)
+    def _apply(self, operand: Tensor) -> Tensor:
+        return _rolling_std_skip_nan(operand)
 
 
 class Var(RollingOperator):
-    def _apply(self, operand: Tensor) -> Tensor: return operand.var(dim=-1)
+    def _apply(self, operand: Tensor) -> Tensor:
+        return _rolling_var_skip_nan(operand)
 
 
 class Skew(RollingOperator):
