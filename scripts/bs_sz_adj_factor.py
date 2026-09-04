@@ -3,7 +3,7 @@
 
 Output follows the raw_data/1d convention of one compressed Feather panel per
 trading day:
-    data/raw_data/adj_factor/fea/sz_daily_YYYYMMDD.fea
+    data/raw_data_old/adj_factor/fea/sz_daily_YYYYMMDD.fea
 
 Each panel has ``symbol``, ``adj_factor_bwd``, ``adj_factor_bwd_acc`` and
 ``created_at``.  The cumulative factor is Baostock's ``backAdjustFactor`` (not
@@ -45,7 +45,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_START = "2020-01-01"
 DEFAULT_END = date.today().isoformat()
 FACTOR_HISTORY_START = "1990-01-01"
-DEFAULT_FEA_ROOT = PROJECT_ROOT / "data/raw_data/adj_factor/fea"
+DEFAULT_FEA_ROOT = PROJECT_ROOT / "data/raw_data_old/adj_factor/fea"
 DEFAULT_REVISION_DAYS = 7
 DEFAULT_SLEEP_SECONDS = 0.0
 RETRY_BASE_SECONDS = 1.0

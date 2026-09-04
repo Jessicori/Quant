@@ -12,9 +12,11 @@
 
 ## 输入
 
-| 来源 | 路径 | 用途 |
-| --- | --- | --- |
-| 5m | `data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea` | 当天全日 OHLCV（必须完整日面板；不用 `sz_morning_*`） |
+
+| 来源  | 路径                                             | 用途                                    |
+| --- | ---------------------------------------------- | ------------------------------------- |
+| 5m  | `data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea` | 当天全日 OHLCV（必须完整日面板；不用 `sz_morning_*`） |
+
 
 5m 的 `volume` / `amount` 是该 5 分钟区间量，不是累计。
 
@@ -36,45 +38,61 @@ data/fields/5m_daily_v1/
 
 ## 已剔除的重复项
 
-| 类别 | 剔除字段 | 原因 |
-| --- | --- | --- |
-| vs 1d daily | `d_kmid/klen/kup/klow/ksft2`、`d_gap_*`、`d_overnight_vs_day`、`d_vwap_dev` | 日线 OHLCV（+昨收）即可构造 |
-| vs morning | `d_ret_open30`、`d_vol_open30_share`、`d_open30_vs_rest` | 与 `m_ret_open30` / `m_vol_open30_share` 等同窗口或强重叠 |
+
+| 类别          | 剔除字段                                                                     | 原因                                               |
+| ----------- | ------------------------------------------------------------------------ | ------------------------------------------------ |
+| vs 1d daily | `d_kmid/klen/kup/klow/ksft2`、`d_gap_*`、`d_overnight_vs_day`、`d_vwap_dev` | 日线 OHLCV（+昨收）即可构造                                |
+| vs morning  | `d_ret_open30`、`d_vol_open30_share`、`d_open30_vs_rest`                   | 与 `m_ret_open30` / `m_vol_open30_share` 等同窗口或强重叠 |
+
+
+
 
 ## 字段一览
 
+
+
 ### 路径时点
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `d_high_time` | `first_index_of_max(bar_high)/47` | 最高价首次出现时刻 |
-| `d_low_time` | `first_index_of_min(bar_low)/47` | 最低价首次出现时刻 |
-| `d_high_low_order` | `d_high_time-d_low_time` | 高低点先后（正=先低后高） |
-| `d_vol_peak_time` | `first_index_of_max(bar_volume)/47` | 成交量峰值时刻 |
+
+| 字段                 | 公式                                  | 含义            |
+| ------------------ | ----------------------------------- | ------------- |
+| `d_high_time`      | `first_index_of_max(bar_high)/47`   | 最高价首次出现时刻     |
+| `d_low_time`       | `first_index_of_min(bar_low)/47`    | 最低价首次出现时刻     |
+| `d_high_low_order` | `d_high_time-d_low_time`            | 高低点先后（正=先低后高） |
+| `d_vol_peak_time`  | `first_index_of_max(bar_volume)/47` | 成交量峰值时刻       |
+
+
+
 
 ### 时段收益结构
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `d_ret_close30` | `d_close/close_14:30-1` | 尾盘 30 分钟收益 |
-| `d_close30_vs_prior` | `d_ret_close30-(close_14:30/d_open-1)` | 尾盘相对此前全日 |
-| `d_ret_lunch` | `open_13:05/close_11:30-1` | 午休跳空 |
-| `d_pm_ret` | `d_close/open_13:05-1` | 下午盘收益 |
-| `d_am_pm_ret_diff` | `am_ret-d_pm_ret` | 上午减下午 |
-| `d_pm_reversal` | `am_ret*d_pm_ret` | 负值=日内反转 |
+
+| 字段                   | 公式                                     | 含义         |
+| -------------------- | -------------------------------------- | ---------- |
+| `d_ret_close30`      | `d_close/close_14:30-1`                | 尾盘 30 分钟收益 |
+| `d_close30_vs_prior` | `d_ret_close30-(close_14:30/d_open-1)` | 尾盘相对此前全日   |
+| `d_ret_lunch`        | `open_13:05/close_11:30-1`             | 午休跳空       |
+| `d_pm_ret`           | `d_close/open_13:05-1`                 | 下午盘收益      |
+| `d_am_pm_ret_diff`   | `am_ret-d_pm_ret`                      | 上午减下午      |
+| `d_pm_reversal`      | `am_ret*d_pm_ret`                      | 负值=日内反转    |
+
 
 说明：`am_ret=(close_11:30/d_open-1)`  alone 等于 morning 的 `m_kmid`，故不单独落盘，只出现在差分/乘积字段中。
 
 ### 量能 / 波动结构
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `d_vol_close30_share` | `sum(volume[14:35–15:00])/d_volume` | 尾盘量占全日 |
-| `d_vol_am_share` | `sum(volume[09:35–11:30])/d_volume` | 上午量占全日（分母是全日，不同于 morning 的开盘 30 分占早盘） |
-| `d_range_am_pm_ratio` | `am_range/pm_range` | 上下午振幅比 |
-| `d_realized_vol` | `Std(bar_ret)*sqrt(48)` | 全日已实现波动 |
-| `d_rv_am_pm_ratio` | `RV_am/RV_pm` | 上下午已实现波动比 |
-| `d_corr_pv` | `Corr(bar_ret[1:],Δvolume[1:])` | 全日价量相关 |
+
+| 字段                    | 公式                                  | 含义                                    |
+| --------------------- | ----------------------------------- | ------------------------------------- |
+| `d_vol_close30_share` | `sum(volume[14:35–15:00])/d_volume` | 尾盘量占全日                                |
+| `d_vol_am_share`      | `sum(volume[09:35–11:30])/d_volume` | 上午量占全日（分母是全日，不同于 morning 的开盘 30 分占早盘） |
+| `d_range_am_pm_ratio` | `am_range/pm_range`                 | 上下午振幅比                                |
+| `d_realized_vol`      | `Std(bar_ret)*sqrt(48)`             | 全日已实现波动                               |
+| `d_rv_am_pm_ratio`    | `RV_am/RV_pm`                       | 上下午已实现波动比                             |
+| `d_corr_pv`           | `Corr(bar_ret[1:],Δvolume[1:])`     | 全日价量相关                                |
+
+
+
 
 ## 复权：本版全部不复权
 
@@ -89,7 +107,7 @@ python3 /home/wzw/Quant/data/fields/5m_daily_v1/scripts/compute_daily_fields.py 
 
 # 单日更新
 python3 /home/wzw/Quant/data/fields/5m_daily_v1/scripts/compute_daily_fields.py \
-  --date 2026-08-20 \
+  --date 2026-09-01 \
   --overwrite
 ```
 
@@ -104,3 +122,4 @@ python3 -m factor_library.update_daily_values --date 2026-08-21
 ```bash
 python3 -m pytest tests/test_5m_daily_fields.py
 ```
+

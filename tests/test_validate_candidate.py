@@ -44,6 +44,8 @@ def _write_sample(
                 "high": high_values,
                 "low": values,
                 "close": np.full(len(codes), 10.0),
+                "amount": np.full(len(codes), 100.0),
+                "volume": np.full(len(codes), 50.0),
             }
         )
         if day_i == 0:
@@ -100,6 +102,40 @@ def test_raw_values_use_cumulative_backward_adjustment(tmp_path: Path) -> None:
     # Daily values shift source D-1 to execution D.  On 2021-01-04,
     # sz.000002 has raw close=10 and cumulative backward factor=2.
     assert np.isclose(value, 20.0)
+
+
+def test_raw_amount_and_volume_are_not_backward_adjusted(tmp_path: Path) -> None:
+    for formula, expected in (("amount", 100.0), ("volume", 50.0)):
+        case = tmp_path / formula
+        metadata_path = _write_sample(case, formula=formula)
+        result = run_validation(
+            metadata_path,
+            output_dir=case / "out",
+            quant_root=case,
+            plots=False,
+        )
+        value = result.values[
+            (result.values["date"] == "20210105")
+            & (result.values["code"] == "sz.000002")
+        ]["value"].iloc[0]
+        # Same source day as the close test: adj_factor_bwd_acc=2.
+        assert np.isclose(value, expected)
+
+
+def test_derived_vwap_uses_price_adjustment_not_amount(tmp_path: Path) -> None:
+    metadata_path = _write_sample(tmp_path, formula="vwap")
+    result = run_validation(
+        metadata_path,
+        output_dir=tmp_path / "out",
+        quant_root=tmp_path,
+        plots=False,
+    )
+    value = result.values[
+        (result.values["date"] == "20210105")
+        & (result.values["code"] == "sz.000002")
+    ]["value"].iloc[0]
+    # Raw amount=100, volume=50, adj=2 → unadjusted VWAP=2, adjusted=4.
+    assert np.isclose(value, 4.0)
 
 
 def test_raw_values_require_adjustment_panel(tmp_path: Path) -> None:

@@ -3,9 +3,9 @@
 
 Modes:
   morning  pull the current day's partial daily bar at noon
-           -> data/raw_data/1d/fea/sz_morning_{date}.fea
+           -> data/raw_data_old/1d/fea/sz_morning_{date}.fea
   daily    pull complete daily bars in the evening, or historical bars
-           -> data/raw_data/1d/fea/sz_daily_{date}.fea
+           -> data/raw_data_old/1d/fea/sz_daily_{date}.fea
 
 The output fea schema is the same as the existing 5m fea:
   symbol, open, high, low, close, volume, amount, created_at
@@ -43,8 +43,8 @@ from gm_sz_morning_5m import (  # noqa: E402
 
 DEFAULT_START = "2020-01-01"
 DEFAULT_END = date.today().isoformat()
-DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data/1d/fea"
-DEFAULT_WORK_ROOT = "/home/wzw/Quant/data/raw_data/1d"
+DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data_old/1d/fea"
+DEFAULT_WORK_ROOT = "/home/wzw/Quant/data/raw_data_old/1d"
 
 MODES = {
     "morning": {

@@ -45,7 +45,7 @@ AVAILABILITIES = frozenset({"daily", "morning"})
 DEFAULT_MAX_BACKTRACK_DAYS = 60
 TOP_PCT = 0.10
 TOP_N = 10
-RAW_ADJUSTED_COLUMNS = ("open", "high", "low", "close", "amount")
+RAW_ADJUSTED_COLUMNS = ("open", "high", "low", "close")
 TMP_CANDIDATE_DIR_RE = re.compile(r"^\d+$")
 DEFAULT_TMP_ROOT = QUANT_ROOT / "factor_library" / "tmp"
 REQUIRED_VALIDATION_METRICS = (
@@ -160,8 +160,8 @@ def _normalise_formula_for_parser(formula: str) -> str:
         (r"(?<![A-Za-z])Min\(Ref\(low,1\),20\)", "TsMin(Ref(low,1),20)"),
         (r"(?<![A-Za-z])Max\(close,20\)", "TsMax(close,20)"),
         (r"(?<![A-Za-z])Min\(close,20\)", "TsMin(close,20)"),
-        (r"(?<![A-Za-z])Max\(high,5\)", "TsMax(high,5)"),
-        (r"(?<![A-Za-z])Min\(low,5\)", "TsMin(low,5)"),
+        (r"(?<![A-Za-z])Max\(high,\s*(\d+)\)", r"TsMax(high,\1)"),
+        (r"(?<![A-Za-z])Min\(low,\s*(\d+)\)", r"TsMin(low,\1)"),
         (r"(?<![A-Za-z])Min\(low,Ref\(close,1\)\)", "Least(low,Ref(close,1))"),
         (r"(?<![A-Za-z])Max\(high,Ref\(close,1\)\)", "Greatest(high,Ref(close,1))"),
     ):
@@ -284,7 +284,7 @@ def _apply_raw_adjustment(
     raw_frames: Mapping[str, pd.DataFrame],
     adjustment_frames: Mapping[str, pd.DataFrame],
 ) -> dict[str, pd.DataFrame]:
-    """Causally backward-adjust raw OHLCV before creating derived features."""
+    """Backward-adjust raw OHLC. Volume and amount stay in traded units."""
     adjusted: dict[str, pd.DataFrame] = {}
     for day, frame in raw_frames.items():
         factors = adjustment_frames[day]["adj_factor_bwd_acc"]
@@ -299,6 +299,11 @@ def _apply_raw_adjustment(
         columns = [column for column in RAW_ADJUSTED_COLUMNS if column in out.columns]
         if columns:
             out.loc[:, columns] = out[columns].mul(multiplier, axis=0)
+        # VWAP is a price: amount/volume in traded units, then the same
+        # backward factor as OHLC. Amount and volume themselves stay raw.
+        if {"amount", "volume"}.issubset(out.columns):
+            volume = out["volume"].replace(0, np.nan)
+            out["vwap"] = (out["amount"] / volume).mul(multiplier)
         adjusted[day] = out
     return adjusted
 
@@ -337,7 +342,10 @@ def _add_raw_derived_fields(
                     width, min_periods=width
                 ).std()
             )
-    if {"amount", "volume"}.issubset(combined.columns):
+    if (
+        "vwap" not in combined.columns
+        and {"amount", "volume"}.issubset(combined.columns)
+    ):
         combined["vwap"] = combined["amount"] / combined["volume"].replace(0, np.nan)
     if {"close", "vwap"}.issubset(combined.columns):
         combined["vwap_dev"] = combined["close"] / combined["vwap"].replace(0, np.nan) - 1.0

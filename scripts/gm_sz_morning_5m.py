@@ -2,9 +2,9 @@
 """GM SZSE 5min bar batch downloader via reverse tunnel.
 
 Modes:
-  morning  09:15-11:30  -> data/raw_data/5m/morning/{date}/{code}.csv
-  daily    09:15-15:00  -> data/raw_data/5m/daily/{date}/{code}.csv
-Merged feather -> data/raw_data/5m/fea/sz_{mode}_{YYYYMMDD}.fea
+  morning  09:15-11:30  -> data/raw_data_old/5m/morning/{date}/{code}.csv
+  daily    09:15-15:00  -> data/raw_data_old/5m/daily/{date}/{code}.csv
+Merged feather -> data/raw_data_old/5m/fea/sz_{mode}_{YYYYMMDD}.fea
 
 Schema is identical to existing BS/RQ 5m fea (via write_fea):
     symbol(large_string), open/high/low/close(float64),
@@ -34,9 +34,9 @@ sys.path.insert(0, str(_SCRIPT_DIR))
 from build_bs5m_daily_fea import FEA_COLUMNS, verify_fea_file, write_fea  # noqa: E402
 
 DEFAULT_DATE = "2026-08-13"
-K5M_MORNING_ROOT = "/home/wzw/Quant/data/raw_data/5m/morning"
-K5M_DAILY_ROOT = "/home/wzw/Quant/data/raw_data/5m/daily"
-DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data/5m/fea"
+K5M_MORNING_ROOT = "/home/wzw/Quant/data/raw_data_old/5m/morning"
+K5M_DAILY_ROOT = "/home/wzw/Quant/data/raw_data_old/5m/daily"
+DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data_old/5m/fea"
 DEFAULT_SERV_ADDR = "127.0.0.1:7001"
 DEFAULT_TOKEN_FILES = (
     "/home/wzw/Quant/data/gm_token.txt",
@@ -174,7 +174,7 @@ def note_verify_repull(stats, sym, round_i, reason):
 def fill_missing_bars(df: pd.DataFrame, clock_grid: list[str]) -> pd.DataFrame:
     """Fill GM-omitted no-trade 5m bars to match BS/RQ empty-bar layout.
 
-    Observed on data/raw_data/5m/fea:
+    Observed on data/raw_data_old/5m/fea:
       BS (2020-2025): after the first real bar, a no-trade slot is stored as
         open=high=low=close=previous close, volume=0, amount=0.
         Leading bars before the first trade are omitted (no pre_close bfill).
@@ -803,7 +803,7 @@ def main():
     p.add_argument("--fea-dir", default=DEFAULT_FEA_ROOT,
                    help="merged feather output directory")
     p.add_argument("--csv-root", default=None,
-                   help="override per-day csv/state root (default: data/raw_data/5m/daily or morning)")
+                   help="override per-day csv/state root (default: data/raw_data_old/5m/daily or morning)")
     p.add_argument("--token", default=None,
                    help="GM token; else GM_TOKEN / data/gm_token.txt")
     p.add_argument("--serv-addr", default=DEFAULT_SERV_ADDR,

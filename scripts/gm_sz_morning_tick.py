@@ -2,9 +2,9 @@
 """GM SZSE tick batch downloader via reverse tunnel.
 
 Modes:
-  morning  09:15-11:30  -> data/raw_data/tick/morning/{date}/{code}.csv
-  daily    09:15-15:00  -> data/raw_data/tick/daily/{date}/{code}.csv
-Merged feather -> data/raw_data/tick/fea/sz_{mode}_{YYYYMMDD}.fea
+  morning  09:15-11:30  -> data/raw_data_old/tick/morning/{date}/{code}.csv
+  daily    09:15-15:00  -> data/raw_data_old/tick/daily/{date}/{code}.csv
+Merged feather -> data/raw_data_old/tick/fea/sz_{mode}_{YYYYMMDD}.fea
 """
 from __future__ import annotations
 import argparse, ast, glob, hashlib, json, logging, os, re, sys, time
@@ -16,9 +16,9 @@ import pyarrow.feather as feather
 from gm.api import *
 
 DEFAULT_DATE = "2026-08-11"
-TICK_MORNING_ROOT = "/home/wzw/Quant/data/raw_data/tick/morning"
-TICK_DAILY_ROOT = "/home/wzw/Quant/data/raw_data/tick/daily"
-DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data/tick/fea"
+TICK_MORNING_ROOT = "/home/wzw/Quant/data/raw_data_old/tick/morning"
+TICK_DAILY_ROOT = "/home/wzw/Quant/data/raw_data_old/tick/daily"
+DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data_old/tick/fea"
 DEFAULT_SERV_ADDR = "127.0.0.1:7001"
 DEFAULT_TOKEN_FILES = (
     "/home/wzw/Quant/data/gm_token.txt",

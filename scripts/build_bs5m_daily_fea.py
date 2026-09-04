@@ -2,7 +2,7 @@
 """把 Baostock 逐股 5 分钟 parquet 转成与 tick 相同约定的每日 fea。
 
 输入:  data/BS_5m/sz.{code}.parquet
-输出:  data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea
+输出:  data/raw_data_old/5m/fea/sz_daily_{YYYYMMDD}.fea
 
 列:
   symbol      sz.000001 -> SZSE.000001  (large_string)
@@ -49,8 +49,8 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 _PROJECT_ROOT = _SCRIPT_DIR.parent
 
 SRC_DIR = _PROJECT_ROOT / "data" / "BS_5m"
-OUT_DIR = _PROJECT_ROOT / "data" / "raw_data" / "5m" / "fea"
-TMP_DIR = _PROJECT_ROOT / "data" / "raw_data" / "5m" / ".tmp_bs5m_fea"
+OUT_DIR = _PROJECT_ROOT / "data" / "raw_data_old" / "5m" / "fea"
+TMP_DIR = _PROJECT_ROOT / "data" / "raw_data_old" / "5m" / ".tmp_bs5m_fea"
 META_DIR = OUT_DIR / "_meta"
 
 TZ_SH = pytz.FixedOffset(480)

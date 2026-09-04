@@ -22,11 +22,14 @@ env/
 # The two paths below currently contain live credentials; keep them
 # untracked until the secrets are moved out of the files.
 data/gm_token.txt
+data/ad_credentials.txt
 scripts/build_sz_netdisk_fea.py
 docs/tunnel.md
 
 # Market data and computed panels
 data/raw_data/
+data/raw_data_new/
+data/raw_data_old/
 data/.cache/
 data/formulas_RL/
 data/formulas_GP/
@@ -49,6 +52,9 @@ factor_library/factorZoo/index/
 factor_library/factorZoo/registry.db
 factor_library/factorZoo/update_reports/
 factor_library/tmp/
+
+# Frozen 240-factor zoo (renamed live tree; do not track the replica)
+factor_library/factorZoo_legacy_240/
 
 # Model weights, train cache, backtest dumps
 mresearch/model/

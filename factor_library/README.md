@@ -15,10 +15,12 @@
 
 ## 因子可用性
 
-| 属性 | 存储 date | 可使用的数据 | 交易时点 |
-| --- | --- | --- | --- |
-| `daily` | 执行日 `D` | 前一交易日 `D-1` 的完整日线数据（截至 15:00） | `D` 日 13:00 |
-| `morning` | 执行日 `D` | `D` 日早盘数据，截止 11:30 | `D` 日 13:00 |
+
+| 属性        | 存储 date | 可使用的数据                        | 交易时点        |
+| --------- | ------- | ----------------------------- | ----------- |
+| `daily`   | 执行日 `D` | 前一交易日 `D-1` 的完整日线数据（截至 15:00） | `D` 日 13:00 |
+| `morning` | 执行日 `D` | `D` 日早盘数据，截止 11:30            | `D` 日 13:00 |
+
 
 `daily` 的计算结果会在计算阶段按交易日历后移一个交易日：用 `D-1`
 数据计算的值写为 `date=D`。`morning` 不移位，使用执行日当天的早盘
@@ -50,6 +52,8 @@ cd /home/wzw/Quant
 export PYTHONPATH=/home/wzw/Quant:/home/wzw/Quant/fresearch/alphagen
 ```
 
+
+
 ### 1. 更新未复权日线的累计后复权因子
 
 因子元数据使用 `raw_data=1d` 时，计算前会自动读取
@@ -66,6 +70,8 @@ python3 scripts/bs_sz_adj_factor.py \
 python3 scripts/bs_sz_adj_factor.py \
   --date "$(date +%F)"
 ```
+
+
 
 ### 2. 验证临时因子
 
@@ -114,6 +120,8 @@ factor_library/tmp/{candidate}/
 └── top10_backtest.png
 ```
 
+
+
 ### 3. 入库单个已验证候选
 
 该命令会检查候选元数据和验证报告，复用验证区间值并补算区间外的因子值，
@@ -157,6 +165,8 @@ tail -f factor_library/tmp/ingest_batch.log
 python3 -m json.tool factor_library/tmp/ingest_batch_summary.json
 ```
 
+
+
 ### 5. 历史完整性审计
 
 扫描全部（或筛选后的）`active` 正式因子。必须传入 `--start` 作为审计起始日；
@@ -194,12 +204,11 @@ factor_library/factorZoo/audit_reports/completeness_latest.json
 `active` 正式因子：
 
 - `daily` 因子只读取交易日历中 `T-1` 的完整日线；`T-1` 的所需 raw/field
-  文件或复权因子缺失时，报告并跳过该因子；
+文件或复权因子缺失时，报告并跳过该因子；
 - `morning` 因子只读取 `T` 日早盘 raw/field 数据；缺失时报告并跳过；
 - 该因子当前版本在 `T` 日已有值时直接跳过，不重复写入；
 - 结果写入增量目录，并用当天已落盘的 `(date, code)` 并入索引（不扫描全历史）；
-  索引文件缺失且当天已有值时回退全量重建。逐因子报告写入：
-
+索引文件缺失且当天已有值时回退全量重建。逐因子报告写入：
   ```text
   factor_library/factorZoo/update_reports/{YYYYMMDD}.json
   ```
@@ -207,7 +216,7 @@ factor_library/factorZoo/audit_reports/completeness_latest.json
 ```bash
 # T 必须是 label/meta/trade_calendar.json 中的交易日
 python3 -m factor_library.update_daily_values \
-  --date 2026-08-14
+  --date 2026-09-01
 
 # 指定自定义数据根或报告位置
 python3 -m factor_library.update_daily_values \
@@ -215,6 +224,8 @@ python3 -m factor_library.update_daily_values \
   --raw-root /home/wzw/Quant/data/raw_data \
   --report-path /tmp/factor_update_20260814.json
 ```
+
+
 
 ### 7. 合并每日增量到 values 基线
 
@@ -231,6 +242,8 @@ python3 -m factor_library.compact_updates --availability daily
 python3 -m factor_library.compact_updates --availability morning
 ```
 
+
+
 ### 8. 运行因子库测试
 
 ```bash
@@ -239,3 +252,4 @@ python3 -m pytest \
   tests/test_update_daily_values.py \
   tests/test_audit_completeness.py
 ```
+

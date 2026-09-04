@@ -4,10 +4,12 @@
 
 ## 输入
 
-| 优先级 | 路径 | 用途 |
-| --- | --- | --- |
-| 1 | `data/raw_data/tick/fea/sz_morning_{YYYYMMDD}.fea` | 11:30 后实时产出的早盘面板 |
-| 2 | `data/raw_data/tick/fea/sz_daily_{YYYYMMDD}.fea` | 历史回填时切取早盘窗口 |
+
+| 优先级 | 路径                                                 | 用途               |
+| --- | -------------------------------------------------- | ---------------- |
+| 1   | `data/raw_data/tick/fea/sz_morning_{YYYYMMDD}.fea` | 11:30 后实时产出的早盘面板 |
+| 2   | `data/raw_data/tick/fea/sz_daily_{YYYYMMDD}.fea`   | 历史回填时切取早盘窗口      |
+
 
 输入 schema 为 `symbol`、`created_at`、`open/high/low/price`、`cum_volume/cum_amount`、`last_volume/last_amount/trade_type` 及五档 `a1..a5`、`b1..b5`、相应 `*_v`。
 
@@ -40,12 +42,14 @@ data/fields/tick_morning_v1/
 
 每个输出文件包含 `code`（如 `szse.000001`）和 15 个字段。完整公式、分类和方向约定见 `meta/field_catalog.json`。
 
-| 类别 | 字段 |
-| --- | --- |
-| 盘口失衡 | `ob_bbo_imb_tw`, `ob_book5_imb_tw`, `ob_book5_imb_last`, `ob_book5_imb_chg`, `ob_book5_imb_std` |
-| 流动性 / 深度 | `ob_rel_spread_tw`, `ob_rel_spread_p90`, `ob_top1_depth_share_tw`, `ob_depth_slope_asym_tw` |
-| 价格与报价动态 | `ob_microprice_dev_last`, `ob_quote_churn` |
-| 成交流 | `ob_trade_imb_vol`, `ob_trade_imb_amount`, `ob_trade_dir_vol_share`, `ob_flow_impact_corr` |
+
+| 类别       | 字段                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| 盘口失衡     | `ob_bbo_imb_tw`, `ob_book5_imb_tw`, `ob_book5_imb_last`, `ob_book5_imb_chg`, `ob_book5_imb_std` |
+| 流动性 / 深度 | `ob_rel_spread_tw`, `ob_rel_spread_p90`, `ob_top1_depth_share_tw`, `ob_depth_slope_asym_tw`     |
+| 价格与报价动态  | `ob_microprice_dev_last`, `ob_quote_churn`                                                      |
+| 成交流      | `ob_trade_imb_vol`, `ob_trade_imb_amount`, `ob_trade_dir_vol_share`, `ob_flow_impact_corr`      |
+
 
 不使用数据商 `trade_type`。成交方向由本批次按前一有效盘口和成交价格自行推断；仅高置信度可判定的成交参与方向字段，并由 `ob_trade_dir_vol_share` 报告覆盖率。字段不使用跨日价格，因此全部未复权不影响同日比例和相关性口径。
 
@@ -62,22 +66,28 @@ mid_t = (a1_t + b1_t) / 2
 
 ### 盘口失衡
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `ob_bbo_imb_tw` | `Mean((b1_v,t-a1_v,t)/(b1_v,t+a1_v,t))` | 最佳买卖档量失衡。单边盘口可取 `+1/-1`；正值表示买一挂量更大。 |
-| `ob_book5_imb_tw` | `Mean((B_t-A_t)/(B_t+A_t))` | 五档总挂量失衡。单边盘口可取 `+1/-1`；正值表示买方总深度更大。 |
-| `ob_book5_imb_last` | `LastValid((B_t-A_t)/(B_t+A_t))` | 早盘最后一个总深度非零状态的五档失衡，可保留封板时的 `+1/-1`。 |
-| `ob_book5_imb_chg` | `LastValid(I5_t)-FirstValid(I5_t)` | 首末有效五档失衡之差，其中 `I5_t=(B_t-A_t)/(B_t+A_t)`。 |
-| `ob_book5_imb_std` | `Std(I5_t, ddof=1)` | 五档失衡在早盘内的波动程度。 |
+
+| 字段                  | 公式                                      | 含义                                        |
+| ------------------- | --------------------------------------- | ----------------------------------------- |
+| `ob_bbo_imb_tw`     | `Mean((b1_v,t-a1_v,t)/(b1_v,t+a1_v,t))` | 最佳买卖档量失衡。单边盘口可取 `+1/-1`；正值表示买一挂量更大。       |
+| `ob_book5_imb_tw`   | `Mean((B_t-A_t)/(B_t+A_t))`             | 五档总挂量失衡。单边盘口可取 `+1/-1`；正值表示买方总深度更大。       |
+| `ob_book5_imb_last` | `LastValid((B_t-A_t)/(B_t+A_t))`        | 早盘最后一个总深度非零状态的五档失衡，可保留封板时的 `+1/-1`。       |
+| `ob_book5_imb_chg`  | `LastValid(I5_t)-FirstValid(I5_t)`      | 首末有效五档失衡之差，其中 `I5_t=(B_t-A_t)/(B_t+A_t)`。 |
+| `ob_book5_imb_std`  | `Std(I5_t, ddof=1)`                     | 五档失衡在早盘内的波动程度。                            |
+
+
+
 
 ### 流动性与深度
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `ob_rel_spread_tw` | `Mean((a1_t-b1_t)/mid_t)` | 最佳买卖相对价差的时间均值。 |
-| `ob_rel_spread_p90` | `P90((a1_t-b1_t)/mid_t)` | 相对价差的 90% 分位数，描述早盘较差时段的流动性。 |
-| `ob_top1_depth_share_tw` | `Mean((a1_v,t+b1_v,t)/(A_t+B_t))` | 最佳档深度占五档总深度的比例。 |
-| `ob_depth_slope_asym_tw` | `Mean(S_bid,t-S_ask,t)` | 买卖两侧远档深度形状之差；详见下式。 |
+
+| 字段                       | 公式                                | 含义                          |
+| ------------------------ | --------------------------------- | --------------------------- |
+| `ob_rel_spread_tw`       | `Mean((a1_t-b1_t)/mid_t)`         | 最佳买卖相对价差的时间均值。              |
+| `ob_rel_spread_p90`      | `P90((a1_t-b1_t)/mid_t)`          | 相对价差的 90% 分位数，描述早盘较差时段的流动性。 |
+| `ob_top1_depth_share_tw` | `Mean((a1_v,t+b1_v,t)/(A_t+B_t))` | 最佳档深度占五档总深度的比例。             |
+| `ob_depth_slope_asym_tw` | `Mean(S_bid,t-S_ask,t)`           | 买卖两侧远档深度形状之差；详见下式。          |
+
 
 其中五档深度斜率定义为：
 
@@ -90,10 +100,12 @@ S_ask,t = Σ(i=1..5) [a_i_v,t × (a_i,t-a1_t)/mid_t] / A_t
 
 ### 价格压力与报价动态
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `ob_microprice_dev_last` | `LastValid(microprice_t/mid_t-1)` | 末有效双边盘口的微价格偏离。正值代表最佳档挂量隐含的上行压力。 |
-| `ob_quote_churn` | `Mean(Σ_j abs(q_j,t-q_j,t-1) / ((A_t+B_t+A_t-1+B_t-1)/2))` | 相邻 3 秒网格全部十个档位挂量的归一化变化率；衡量报价更新，不等同于撤单率。 |
+
+| 字段                       | 公式                                                         | 含义                                      |
+| ------------------------ | ---------------------------------------------------------- | --------------------------------------- |
+| `ob_microprice_dev_last` | `LastValid(microprice_t/mid_t-1)`                          | 末有效双边盘口的微价格偏离。正值代表最佳档挂量隐含的上行压力。         |
+| `ob_quote_churn`         | `Mean(Σ_j abs(q_j,t-q_j,t-1) / ((A_t+B_t+A_t-1+B_t-1)/2))` | 相邻 3 秒网格全部十个档位挂量的归一化变化率；衡量报价更新，不等同于撤单率。 |
+
 
 其中：
 
@@ -101,6 +113,8 @@ S_ask,t = Σ(i=1..5) [a_i_v,t × (a_i,t-a1_t)/mid_t] / A_t
 microprice_t = (a1_t × b1_v,t + b1_t × a1_v,t) / (a1_v,t + b1_v,t)
 q_j,t ∈ {a1_v,t, ..., a5_v,t, b1_v,t, ..., b5_v,t}
 ```
+
+
 
 ### 成交流
 
@@ -113,12 +127,14 @@ q_j,t ∈ {a1_v,t, ..., a5_v,t, b1_v,t, ..., b5_v,t}
 
 `ŝ_k=0` 表示低置信度或无法判定，完全不使用 `trade_type`。
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `ob_trade_imb_vol` | `Σ(ŝ_k × v_k) / Σ(abs(ŝ_k × v_k))` | 高置信度自推断方向的成交量净失衡。正值表示推断主动买入更多。 |
-| `ob_trade_imb_amount` | `Σ(ŝ_k × amt_k) / Σ(abs(ŝ_k × amt_k))` | 高置信度自推断方向的成交额净失衡。 |
-| `ob_trade_dir_vol_share` | `Σ(abs(ŝ_k) × v_k) / Σ(v_k)` | 正增量成交量中可判定成交方向的占比，用于解释前两个方向字段的可靠度。 |
-| `ob_flow_impact_corr` | `Corr(s_t, log(mid_t/mid_t-1))` | 每个 3 秒格的有方向成交量与同期中间价对数收益的相关性。 |
+
+| 字段                       | 公式                                     | 含义                                 |
+| ------------------------ | -------------------------------------- | ---------------------------------- |
+| `ob_trade_imb_vol`       | `Σ(ŝ_k × v_k) / Σ(abs(ŝ_k × v_k))`     | 高置信度自推断方向的成交量净失衡。正值表示推断主动买入更多。     |
+| `ob_trade_imb_amount`    | `Σ(ŝ_k × amt_k) / Σ(abs(ŝ_k × amt_k))` | 高置信度自推断方向的成交额净失衡。                  |
+| `ob_trade_dir_vol_share` | `Σ(abs(ŝ_k) × v_k) / Σ(v_k)`           | 正增量成交量中可判定成交方向的占比，用于解释前两个方向字段的可靠度。 |
+| `ob_flow_impact_corr`    | `Corr(s_t, log(mid_t/mid_t-1))`        | 每个 3 秒格的有方向成交量与同期中间价对数收益的相关性。      |
+
 
 `s_t` 是归入第 `t` 个网格的 `Σ(ŝ_k × v_k)`；没有推送快照的网格中 `s_t=0`。
 
@@ -130,6 +146,8 @@ q_j,t ∈ {a1_v,t, ..., a5_v,t, b1_v,t, ..., b5_v,t}
 - `ob_quote_churn` 只要求前后两个网格的五档总深度非零，允许单边盘口。
 - 涨停时常出现卖方无报价，跌停时常出现买方无报价。这是合法状态；它会被量失衡字段保留，但不强行定义价差或微价格。
 
+
+
 ## 计算
 
 ```bash
@@ -140,7 +158,7 @@ python3 /home/wzw/Quant/data/fields/tick_morning_v1/scripts/compute_tick_morning
 
 # 计算或覆盖单日
 python3 /home/wzw/Quant/data/fields/tick_morning_v1/scripts/compute_tick_morning_fields.py \
-  --date 2026-08-19 \
+  --date 2026-09-01 \
   --overwrite
 ```
 
@@ -149,3 +167,4 @@ python3 /home/wzw/Quant/data/fields/tick_morning_v1/scripts/compute_tick_morning
 ```bash
 python3 -m pytest tests/test_tick_morning_fields.py
 ```
+

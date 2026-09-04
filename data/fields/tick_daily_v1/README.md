@@ -6,9 +6,11 @@
 
 ## 输入
 
-| 路径 | 用途 |
-| --- | --- |
-| `data/raw_data/tick/fea/sz_daily_{YYYYMMDD}.fea` | 完整日面板；**不用** `sz_morning_*` |
+
+| 路径                                               | 用途                          |
+| ------------------------------------------------ | --------------------------- |
+| `data/raw_data/tick/fea/sz_daily_{YYYYMMDD}.fea` | 完整日面板；**不用** `sz_morning_`* |
+
 
 输入 schema 为 `symbol`、`created_at`、`open/high/low/price`、`cum_volume/cum_amount`、`last_volume/last_amount` 及五档 `a1..a5`、`b1..b5`、相应 `*_v`。`trade_type` 不参与任何字段。
 
@@ -41,14 +43,16 @@ data/fields/tick_daily_v1/
 
 每个输出文件包含 `code`（如 `szse.000001`）和 22 个字段。完整公式见 `meta/field_catalog.json`。
 
-| 类别 | 字段 |
-| --- | --- |
-| 盘口失衡 | `obd_book5_imb_tw`, `obd_book5_imb_std`, `obd_book5_imb_am_pm_diff`, `obd_book5_imb_lunch_chg`, `obd_book5_imb_close30` |
-| 托单 / 压单 | `obd_bid_top1_share_tw`, `obd_ask_top1_share_tw`, `obd_bid_add_rate`, `obd_ask_add_rate` |
-| 撤单 | `obd_bid_cancel_rate`, `obd_ask_cancel_rate` |
-| 流动性 / 深度 | `obd_rel_spread_am_pm_ratio`, `obd_rel_spread_close30`, `obd_spread_peak_time`, `obd_depth_lunch_chg` |
-| 价格压力与报价动态 | `obd_microprice_dev_close30`, `obd_quote_churn_am_pm_ratio`, `obd_quote_churn_close30` |
-| 成交流 | `obd_trade_imb_am_pm_diff`, `obd_trade_imb_close30`, `obd_flow_impact_am_pm_diff`, `obd_pm_flow_reversal` |
+
+| 类别        | 字段                                                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 盘口失衡      | `obd_book5_imb_tw`, `obd_book5_imb_std`, `obd_book5_imb_am_pm_diff`, `obd_book5_imb_lunch_chg`, `obd_book5_imb_close30` |
+| 托单 / 压单   | `obd_bid_top1_share_tw`, `obd_ask_top1_share_tw`, `obd_bid_add_rate`, `obd_ask_add_rate`                                |
+| 撤单        | `obd_bid_cancel_rate`, `obd_ask_cancel_rate`                                                                            |
+| 流动性 / 深度  | `obd_rel_spread_am_pm_ratio`, `obd_rel_spread_close30`, `obd_spread_peak_time`, `obd_depth_lunch_chg`                   |
+| 价格压力与报价动态 | `obd_microprice_dev_close30`, `obd_quote_churn_am_pm_ratio`, `obd_quote_churn_close30`                                  |
+| 成交流       | `obd_trade_imb_am_pm_diff`, `obd_trade_imb_close30`, `obd_flow_impact_am_pm_diff`, `obd_pm_flow_reversal`               |
+
 
 字段不使用跨日价格，因此全部未复权不影响同日比例口径。
 
@@ -68,13 +72,15 @@ I5_t = (B_t - A_t) / (B_t + A_t)
 
 全部为窗口聚合，不用 15:00 或 11:30 单张快照。
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `obd_book5_imb_tw` | `Mean(I5)`，09:30–11:30 ∪ 13:00–15:00 | 全日时间加权五档失衡。 |
-| `obd_book5_imb_std` | `Std(I5, ddof=1)` | 全日失衡波动。 |
-| `obd_book5_imb_am_pm_diff` | `Mean(I5_am)-Mean(I5_pm)` | 上下午失衡水平差。 |
-| `obd_book5_imb_lunch_chg` | `Mean(I5, 13:00–13:30)-Mean(I5, 11:00–11:30)` | 午休两侧各 30 分钟均值差。 |
-| `obd_book5_imb_close30` | `Mean(I5, 14:30–15:00)` | 尾盘 30 分钟失衡。 |
+
+| 字段                         | 公式                                            | 含义              |
+| -------------------------- | --------------------------------------------- | --------------- |
+| `obd_book5_imb_tw`         | `Mean(I5)`，09:30–11:30 ∪ 13:00–15:00          | 全日时间加权五档失衡。     |
+| `obd_book5_imb_std`        | `Std(I5, ddof=1)`                             | 全日失衡波动。         |
+| `obd_book5_imb_am_pm_diff` | `Mean(I5_am)-Mean(I5_pm)`                     | 上下午失衡水平差。       |
+| `obd_book5_imb_lunch_chg`  | `Mean(I5, 13:00–13:30)-Mean(I5, 11:00–11:30)` | 午休两侧各 30 分钟均值差。 |
+| `obd_book5_imb_close30`    | `Mean(I5, 14:30–15:00)`                       | 尾盘 30 分钟失衡。     |
+
 
 量失衡只要求相应总挂量大于零，因此可保留涨跌停等单边盘口的 `+1/-1`。
 
@@ -82,10 +88,12 @@ I5_t = (B_t - A_t) / (B_t + A_t)
 
 位置字段用全部有效盘口格的时间均值：
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
+
+| 字段                      | 公式             | 含义              |
+| ----------------------- | -------------- | --------------- |
 | `obd_bid_top1_share_tw` | `Mean(b1_v/B)` | 买一占买方五档；高=托在买一。 |
 | `obd_ask_top1_share_tw` | `Mean(a1_v/A)` | 卖一占卖方五档；高=压在卖一。 |
+
 
 挂撤只能在**相邻两格十档价格都不变**时估计（午休两侧不当成相邻）。令 `v_sell_t` / `v_buy_t` 为归入第 `t` 格、自推断方向为卖/买的 `last_volume`：
 
@@ -98,12 +106,14 @@ ask_add_t    = max( ask_net_t, 0)
 ask_cancel_t = max(-ask_net_t, 0)
 ```
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `obd_bid_add_rate` | `Σ bid_add / Σ B_{t-1}` | 相对原买盘深度的净挂买。 |
-| `obd_ask_add_rate` | `Σ ask_add / Σ A_{t-1}` | 相对原卖盘深度的净挂卖。 |
+
+| 字段                    | 公式                         | 含义           |
+| --------------------- | -------------------------- | ------------ |
+| `obd_bid_add_rate`    | `Σ bid_add / Σ B_{t-1}`    | 相对原买盘深度的净挂买。 |
+| `obd_ask_add_rate`    | `Σ ask_add / Σ A_{t-1}`    | 相对原卖盘深度的净挂卖。 |
 | `obd_bid_cancel_rate` | `Σ bid_cancel / Σ B_{t-1}` | 相对原买盘深度的净撤买。 |
 | `obd_ask_cancel_rate` | `Σ ask_cancel / Σ A_{t-1}` | 相对原卖盘深度的净撤卖。 |
+
 
 这不是交易所官方撤单率：3 秒内先挂后撤会净额抵消；未判定方向的成交可能把吃单算进撤单；跳价格子直接丢弃。成交方向规则与 `tick_morning_v1` 相同，且下午不继承上午的报价或成交价。
 
@@ -113,12 +123,16 @@ ask_cancel_t = max(-ask_net_t, 0)
 
 记 `spread_t=(a1_t-b1_t)/mid_t`，`mid_t=(a1_t+b1_t)/2`。
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `obd_rel_spread_am_pm_ratio` | `Mean(spread_am)/Mean(spread_pm)` | 上下午相对价差比。 |
-| `obd_rel_spread_close30` | `Mean(spread, 14:30–15:00)` | 尾盘流动性。 |
-| `obd_spread_peak_time` | `first_index_of_max(spread)/4801` | 全日最宽价差首次出现时刻。 |
-| `obd_depth_lunch_chg` | `Mean(A+B, 13:00–13:30)/Mean(A+B, 11:00–11:30)-1` | 午休两侧各 30 分钟总深度均值的相对变化。 |
+
+| 字段                           | 公式                                                | 含义                     |
+| ---------------------------- | ------------------------------------------------- | ---------------------- |
+| `obd_rel_spread_am_pm_ratio` | `Mean(spread_am)/Mean(spread_pm)`                 | 上下午相对价差比。              |
+| `obd_rel_spread_close30`     | `Mean(spread, 14:30–15:00)`                       | 尾盘流动性。                 |
+| `obd_spread_peak_time`       | `first_index_of_max(spread)/4801`                 | 全日最宽价差首次出现时刻。          |
+| `obd_depth_lunch_chg`        | `Mean(A+B, 13:00–13:30)/Mean(A+B, 11:00–11:30)-1` | 午休两侧各 30 分钟总深度均值的相对变化。 |
+
+
+
 
 ### 价格压力与报价动态
 
@@ -129,22 +143,30 @@ churn_t = Σ_j abs(q_j,t-q_j,t-1) / ((A_t+B_t+A_{t-1}+B_{t-1})/2)
 
 `q_j` 为十个档位挂量。午休两侧不当成相邻 3 秒，不计入 churn。
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `obd_microprice_dev_close30` | `Mean(microprice/mid-1, 14:30–15:00)` | 尾盘微价格偏离；不用 15:00 单张快照。 |
-| `obd_quote_churn_am_pm_ratio` | `Mean(churn_am)/Mean(churn_pm)` | 上下午报价更新强度比。 |
-| `obd_quote_churn_close30` | `Mean(churn, 14:30–15:00)` | 尾盘报价翻动。 |
+
+| 字段                            | 公式                                    | 含义                     |
+| ----------------------------- | ------------------------------------- | ---------------------- |
+| `obd_microprice_dev_close30`  | `Mean(microprice/mid-1, 14:30–15:00)` | 尾盘微价格偏离；不用 15:00 单张快照。 |
+| `obd_quote_churn_am_pm_ratio` | `Mean(churn_am)/Mean(churn_pm)`       | 上下午报价更新强度比。            |
+| `obd_quote_churn_close30`     | `Mean(churn, 14:30–15:00)`            | 尾盘报价翻动。                |
+
+
+
 
 ### 成交流
 
 令 `imb_vol = Σ(ŝ × v) / Σ(|ŝ × v|)`，会话内分别推断方向。`s_t` 是归入第 `t` 格的 `Σ(ŝ × v)`。
 
-| 字段 | 公式 | 含义 |
-| --- | --- | --- |
-| `obd_trade_imb_am_pm_diff` | `imb_vol_am-imb_vol_pm` | 上下午主动买卖失衡差。 |
-| `obd_trade_imb_close30` | 14:30–15:00 的 `imb_vol` | 尾盘主动流。 |
-| `obd_flow_impact_am_pm_diff` | `Corr_am(s, Δlog mid)-Corr_pm(...)` | 上下午冲击相关性差。 |
-| `obd_pm_flow_reversal` | `imb_vol_am × imb_vol_pm` | 负值 = 下午主动流反转上午。 |
+
+| 字段                           | 公式                                  | 含义              |
+| ---------------------------- | ----------------------------------- | --------------- |
+| `obd_trade_imb_am_pm_diff`   | `imb_vol_am-imb_vol_pm`             | 上下午主动买卖失衡差。     |
+| `obd_trade_imb_close30`      | 14:30–15:00 的 `imb_vol`             | 尾盘主动流。          |
+| `obd_flow_impact_am_pm_diff` | `Corr_am(s, Δlog mid)-Corr_pm(...)` | 上下午冲击相关性差。      |
+| `obd_pm_flow_reversal`       | `imb_vol_am × imb_vol_pm`           | 负值 = 下午主动流反转上午。 |
+
+
+
 
 ## 计算
 
@@ -156,7 +178,7 @@ python3 /home/wzw/Quant/data/fields/tick_daily_v1/scripts/compute_tick_daily_fie
 
 # 计算或覆盖单日
 python3 /home/wzw/Quant/data/fields/tick_daily_v1/scripts/compute_tick_daily_fields.py \
-  --date 2026-08-19 \
+  --date 2026-09-01 \
   --overwrite
 ```
 
@@ -171,3 +193,4 @@ python3 -m factor_library.update_daily_values --date 2026-08-21
 ```bash
 python3 -m pytest tests/test_tick_daily_fields.py
 ```
+

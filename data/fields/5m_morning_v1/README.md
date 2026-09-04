@@ -113,7 +113,7 @@ python3 /home/wzw/Quant/data/fields/5m_morning_v1/scripts/compute_morning_fields
 
 先更新字段
 python3 /home/wzw/Quant/data/fields/5m_morning_v1/scripts/compute_morning_fields.py \
-  --date 2026-08-17 \
+  --date 2026-09-01 \
   --overwrite
 
 再更新因子库

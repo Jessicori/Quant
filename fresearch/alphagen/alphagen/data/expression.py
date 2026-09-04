@@ -416,6 +416,22 @@ def _rolling_std_skip_nan(operand: Tensor) -> Tensor:
     return _rolling_var_skip_nan(operand).sqrt()
 
 
+def _rolling_max_skip_nan(operand: Tensor) -> Tensor:
+    """Max over the last dim, skipping NaNs; NaN only when the window is all-NaN."""
+    valid = ~operand.isnan()
+    filled = torch.where(valid, operand, torch.full_like(operand, -float("inf")))
+    result = filled.max(dim=-1)[0]
+    return _where_or_nan(valid.any(dim=-1), result)
+
+
+def _rolling_min_skip_nan(operand: Tensor) -> Tensor:
+    """Min over the last dim, skipping NaNs; NaN only when the window is all-NaN."""
+    valid = ~operand.isnan()
+    filled = torch.where(valid, operand, torch.full_like(operand, float("inf")))
+    result = filled.min(dim=-1)[0]
+    return _where_or_nan(valid.any(dim=-1), result)
+
+
 class Mean(RollingOperator):
     def _apply(self, operand: Tensor) -> Tensor:
         return _rolling_mean_skip_nan(operand)
@@ -455,11 +471,13 @@ class Kurt(RollingOperator):
 
 
 class Max(RollingOperator):
-    def _apply(self, operand: Tensor) -> Tensor: return operand.max(dim=-1)[0]
+    def _apply(self, operand: Tensor) -> Tensor:
+        return _rolling_max_skip_nan(operand)
 
 
 class Min(RollingOperator):
-    def _apply(self, operand: Tensor) -> Tensor: return operand.min(dim=-1)[0]
+    def _apply(self, operand: Tensor) -> Tensor:
+        return _rolling_min_skip_nan(operand)
 
 
 class Med(RollingOperator):

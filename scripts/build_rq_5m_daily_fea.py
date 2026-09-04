@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """从 RQData 拉深市 5 分钟 K，写成与 BS_5m 相同的每日 fea。
 
-输出: data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea
+输出: data/raw_data_old/5m/fea/sz_daily_{YYYYMMDD}.fea
 列: symbol(SZSE.xxxxxx), open/high/low/close, volume, amount, created_at(+08:00)
 不复权 (adjust_type=none)。教育版日流量约 200MB，全深市一天约 5.5MB。
 
@@ -27,7 +27,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR))
 from build_bs5m_daily_fea import FEA_COLUMNS, TZ_SH, write_fea  # noqa: E402
 
-OUT_DIR = _SCRIPT_DIR.parent / "data" / "raw_data" / "5m" / "fea"
+OUT_DIR = _SCRIPT_DIR.parent / "data" / "raw_data_old" / "5m" / "fea"
 META_DIR = OUT_DIR / "_meta"
 FIELDS = ["open", "high", "low", "close", "volume", "total_turnover"]
 QUOTA_RESERVE_BYTES = 8 * 1024 * 1024  # 留一天余量 + 余量
