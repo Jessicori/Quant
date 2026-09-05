@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Compute unadjusted 5m_daily_v2 fields from full-session 5-minute bars.
+"""Compute unadjusted full-session daily fields from 5-minute bars.
 
 Input:
-    data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea
+    data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea    (full session 09:35-15:00)
 
 Output:
-    data/fields/5m_daily_v2/daily/{YYYYMMDD}.fea
+    data/fields/5m/daily_v1/daily/{YYYYMMDD}.fea
 
-Date semantics: file date T is the source trading day (no execution-day shift).
+Date semantics: file date T is the source trading day. Fields for T are computed
+from T-day raw 5m bars only. No T-1->execution-day shift happens here; that
+alignment belongs to factor_library availability=daily.
+
+26 columns on one 48-bar pass: 12 path fields plus 14 d2_* fields.
 """
 
 from __future__ import annotations
@@ -25,9 +29,14 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from field_defs import (  # noqa: E402
+    AM_INDEX,
     BAR_COLUMNS,
     BATCH_NAME,
     CLOCK_INDEX,
+    CLOSE30_INDEX,
+    CLOSE_1130,
+    CLOSE_1430,
+    CLOSE_1500,
     CORR_MIN_PAIRS,
     DAILY_DIR,
     DEFAULT_START,
@@ -36,6 +45,9 @@ from field_defs import (  # noqa: E402
     FIVE_MIN_ROOT,
     META_DIR,
     MOMENT_MIN,
+    OPEN_1305,
+    PM_INDEX,
+    REALIZED_VOL_MIN,
     SESSION_CLOCKS,
     TAIL_K,
 )
@@ -43,6 +55,8 @@ from field_defs import (  # noqa: E402
 
 DATE_IN_NAME = re.compile(r"(?<!\d)(\d{8})(?!\d)")
 N_BARS = len(SESSION_CLOCKS)
+N_AM = len(AM_INDEX)
+N_PM = len(PM_INDEX)
 
 
 def parse_yyyymmdd(value: str) -> str:
@@ -107,7 +121,11 @@ def _pivot(bars: pd.DataFrame, column: str) -> pd.DataFrame:
     return table.reindex(columns=range(N_BARS))
 
 
-def _safe_div(left: np.ndarray | pd.Series, right: np.ndarray | pd.Series) -> np.ndarray:
+def _safe_div(left: pd.Series, right: pd.Series) -> pd.Series:
+    return left / right.replace(0, np.nan)
+
+
+def _safe_div_arr(left: np.ndarray | pd.Series, right: np.ndarray | pd.Series) -> np.ndarray:
     left_arr = np.asarray(left, dtype=float)
     right_arr = np.asarray(right, dtype=float)
     out = np.full(left_arr.shape, np.nan, dtype=float)
@@ -127,7 +145,32 @@ def _row_corr(left: np.ndarray, right: np.ndarray) -> np.ndarray:
     right_c = np.where(mask, right - mean_right[:, None], 0.0)
     denom = np.sqrt((left_c ** 2).sum(axis=1) * (right_c ** 2).sum(axis=1))
     result = (left_c * right_c).sum(axis=1) / np.where(denom <= EPS, np.nan, denom)
-    return np.where(counts >= CORR_MIN_PAIRS, result, np.nan)
+    result = np.where(counts >= CORR_MIN_PAIRS, result, np.nan)
+    return result
+
+
+def _row_std(values: np.ndarray) -> np.ndarray:
+    mask = np.isfinite(values)
+    counts = mask.sum(axis=1)
+    filled = np.where(mask, values, 0.0)
+    mean = filled.sum(axis=1) / np.maximum(counts, 1)
+    var = np.where(mask, (values - mean[:, None]) ** 2, 0.0).sum(axis=1) / np.maximum(
+        counts - 1, 1
+    )
+    result = np.sqrt(var)
+    return np.where(counts >= REALIZED_VOL_MIN, result, np.nan)
+
+
+def _first_argmax(values: np.ndarray) -> np.ndarray:
+    filled = np.where(np.isfinite(values), values, -np.inf)
+    index = filled.argmax(axis=1).astype(float)
+    return np.where(np.isfinite(values).any(axis=1), index / float(N_BARS - 1), np.nan)
+
+
+def _first_argmin(values: np.ndarray) -> np.ndarray:
+    filled = np.where(np.isfinite(values), values, np.inf)
+    index = filled.argmin(axis=1).astype(float)
+    return np.where(np.isfinite(values).any(axis=1), index / float(N_BARS - 1), np.nan)
 
 
 def _row_moment_stats(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -178,25 +221,81 @@ def compute_fields(bars: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=["code"] + FEATURE_NAMES)
 
     open_px = _pivot(bars, "open")
+    high_px = _pivot(bars, "high")
+    low_px = _pivot(bars, "low")
     close_px = _pivot(bars, "close")
     volume = _pivot(bars, "volume").fillna(0.0)
     amount = _pivot(bars, "amount").fillna(0.0)
     codes = open_px.index.to_numpy()
 
+    first_open = open_px[0].copy()
+    missing_open = first_open.isna()
+    if missing_open.any():
+        first_open.loc[missing_open] = open_px.loc[missing_open].apply(
+            lambda row: row.dropna().iloc[0] if row.notna().any() else np.nan,
+            axis=1,
+        )
+
+    close_1130 = close_px[CLOCK_INDEX[CLOSE_1130]]
+    open_1305 = open_px[CLOCK_INDEX[OPEN_1305]]
+    close_1430 = close_px[CLOCK_INDEX[CLOSE_1430]]
+    close_1500 = close_px[CLOCK_INDEX[CLOSE_1500]]
+    last_close = close_1500.copy()
+    missing_close = last_close.isna()
+    if missing_close.any():
+        last_close.loc[missing_close] = close_px.loc[missing_close].apply(
+            lambda row: row.dropna().iloc[-1] if row.notna().any() else np.nan,
+            axis=1,
+        )
+
+    d_volume = volume.sum(axis=1)
+    am_volume = volume[AM_INDEX].sum(axis=1)
+    close30_volume = volume[CLOSE30_INDEX].sum(axis=1)
+
+    am_high = high_px[AM_INDEX].max(axis=1, skipna=True)
+    am_low = low_px[AM_INDEX].min(axis=1, skipna=True)
+    pm_high = high_px[PM_INDEX].max(axis=1, skipna=True)
+    pm_low = low_px[PM_INDEX].min(axis=1, skipna=True)
+    am_range = am_high - am_low
+    pm_range = pm_high - pm_low
+
+    am_ret = _safe_div(close_1130, first_open) - 1.0
+    d_pm_ret = _safe_div(last_close, open_1305) - 1.0
+    d_ret_close30 = _safe_div(last_close, close_1430) - 1.0
+    d_am_pm_ret_diff = am_ret - d_pm_ret
+
+    d_vol_close30_share = _safe_div(close30_volume, d_volume)
+    d_vol_am_share = _safe_div(am_volume, d_volume)
+    d_range_am_pm_ratio = _safe_div(am_range, pm_range.replace(0, np.nan))
+
     close_arr = close_px.to_numpy(dtype=float)
     open_arr = open_px.to_numpy(dtype=float)
     volume_arr = volume.to_numpy(dtype=float)
     amount_arr = amount.to_numpy(dtype=float)
-
     bar_ret = np.full_like(close_arr, np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
         bar_ret[:, 0] = close_arr[:, 0] / open_arr[:, 0] - 1.0
         bar_ret[:, 1:] = close_arr[:, 1:] / close_arr[:, :-1] - 1.0
+    dvol = np.full_like(volume_arr, np.nan)
+    dvol[:, 1:] = volume_arr[:, 1:] - volume_arr[:, :-1]
+
+    am_ret_arr = bar_ret[:, AM_INDEX]
+    pm_ret_arr = bar_ret[:, PM_INDEX]
+    d_realized_vol = pd.Series(_row_std(bar_ret) * np.sqrt(N_BARS), index=open_px.index)
+    rv_am = pd.Series(_row_std(am_ret_arr) * np.sqrt(N_AM), index=open_px.index)
+    rv_pm = pd.Series(_row_std(pm_ret_arr) * np.sqrt(N_PM), index=open_px.index)
+    d_rv_am_pm_ratio = _safe_div(rv_am, rv_pm)
+    d_corr_pv = pd.Series(_row_corr(bar_ret[:, 1:], dvol[:, 1:]), index=open_px.index)
+
+    high_arr = high_px.to_numpy(dtype=float)
+    low_arr = low_px.to_numpy(dtype=float)
+    d_high_time = pd.Series(_first_argmax(high_arr), index=open_px.index)
+    d_low_time = pd.Series(_first_argmin(low_arr), index=open_px.index)
+    d_vol_peak_time = pd.Series(_first_argmax(volume_arr), index=open_px.index)
 
     ret_mask = np.isfinite(bar_ret)
     up = ret_mask & (bar_ret > 0.0)
     down = ret_mask & (bar_ret < 0.0)
-    abs_ret = np.where(ret_mask, np.abs(bar_ret), np.nan)
 
     total_vol = volume_arr.sum(axis=1)
     total_amt = amount_arr.sum(axis=1)
@@ -204,21 +303,22 @@ def compute_fields(bars: pd.DataFrame) -> pd.DataFrame:
     down_vol = np.where(down, volume_arr, 0.0).sum(axis=1)
     up_amt = np.where(up, amount_arr, 0.0).sum(axis=1)
 
-    d2_vol_up_ratio = _safe_div(up_vol, total_vol)
-    d2_amt_up_ratio = _safe_div(up_amt, total_amt)
-    d2_vol_imbalance = _safe_div(up_vol - down_vol, total_vol)
+    d2_vol_up_ratio = _safe_div_arr(up_vol, total_vol)
+    d2_amt_up_ratio = _safe_div_arr(up_amt, total_amt)
+    d2_vol_imbalance = _safe_div_arr(up_vol - down_vol, total_vol)
 
     with np.errstate(all="ignore"):
-        d2_max_abs_bar_ret = np.nanmax(abs_ret, axis=1)
         up_only = np.where(up, bar_ret, np.nan)
-        d2_max_up_bar_ret = np.nanmax(up_only, axis=1)
-        d2_max_up_bar_ret = np.where(up.any(axis=1), d2_max_up_bar_ret, np.nan)
-        d2_min_bar_ret = np.nanmin(np.where(ret_mask, bar_ret, np.nan), axis=1)
-
-    shock_idx = np.nanargmax(np.where(ret_mask, abs_ret, -np.inf), axis=1)
-    row_ids = np.arange(bar_ret.shape[0])
-    d2_signed_shock = bar_ret[row_ids, shock_idx]
-    d2_signed_shock = np.where(ret_mask.any(axis=1), d2_signed_shock, np.nan)
+        has_up = up.any(axis=1)
+        d2_max_up_bar_ret = np.full(bar_ret.shape[0], np.nan)
+        if has_up.any():
+            d2_max_up_bar_ret[has_up] = np.nanmax(up_only[has_up], axis=1)
+        has_ret = ret_mask.any(axis=1)
+        d2_min_bar_ret = np.full(bar_ret.shape[0], np.nan)
+        if has_ret.any():
+            d2_min_bar_ret[has_ret] = np.nanmin(
+                np.where(ret_mask, bar_ret, np.nan)[has_ret], axis=1
+            )
 
     d2_median_abs_bar_ret = _row_median_abs(bar_ret)
     d2_tail_abs_bar_ret = _row_tail_mean_abs(bar_ret, TAIL_K)
@@ -229,27 +329,38 @@ def compute_fields(bars: pd.DataFrame) -> pd.DataFrame:
     skew, kurt = _row_moment_stats(bar_ret)
     n_valid = ret_mask.sum(axis=1).astype(float)
     n_up = up.sum(axis=1).astype(float)
-    d2_bar_up_share = _safe_div(n_up, n_valid)
+    d2_bar_up_share = _safe_div_arr(n_up, n_valid)
 
     pos = np.where(up, bar_ret, 0.0).sum(axis=1)
     abs_sum = np.where(ret_mask, np.abs(bar_ret), 0.0).sum(axis=1)
-    d2_pos_ret_mass = _safe_div(pos, abs_sum)
+    d2_pos_ret_mass = _safe_div_arr(pos, abs_sum)
 
     med_abs = d2_median_abs_bar_ret[:, None]
     large = ret_mask & np.isfinite(med_abs) & (np.abs(bar_ret) >= med_abs)
     large_vol = np.where(large, volume_arr, 0.0).sum(axis=1)
-    d2_large_move_vol_share = _safe_div(large_vol, total_vol)
+    d2_large_move_vol_share = _safe_div_arr(large_vol, total_vol)
 
     d2_ret_autocorr1 = _row_corr(bar_ret[:, :-1], bar_ret[:, 1:])
 
     out = pd.DataFrame({"code": codes})
+    out["d_high_time"] = d_high_time.to_numpy()
+    out["d_low_time"] = d_low_time.to_numpy()
+    out["d_vol_peak_time"] = d_vol_peak_time.to_numpy()
+    out["d_ret_close30"] = d_ret_close30.to_numpy()
+    out["d_pm_ret"] = d_pm_ret.to_numpy()
+    out["d_am_pm_ret_diff"] = d_am_pm_ret_diff.to_numpy()
+    out["d_vol_close30_share"] = d_vol_close30_share.to_numpy()
+    out["d_vol_am_share"] = d_vol_am_share.to_numpy()
+    out["d_range_am_pm_ratio"] = d_range_am_pm_ratio.to_numpy()
+    out["d_realized_vol"] = d_realized_vol.to_numpy()
+    out["d_rv_am_pm_ratio"] = d_rv_am_pm_ratio.to_numpy()
+    out["d_corr_pv"] = d_corr_pv.to_numpy()
     out["d2_vol_up_ratio"] = d2_vol_up_ratio
     out["d2_amt_up_ratio"] = d2_amt_up_ratio
     out["d2_vol_imbalance"] = d2_vol_imbalance
-    out["d2_max_abs_bar_ret"] = d2_max_abs_bar_ret
+    out["d2_large_move_vol_share"] = d2_large_move_vol_share
     out["d2_max_up_bar_ret"] = d2_max_up_bar_ret
     out["d2_min_bar_ret"] = d2_min_bar_ret
-    out["d2_signed_shock"] = d2_signed_shock
     out["d2_median_abs_bar_ret"] = d2_median_abs_bar_ret
     out["d2_tail_abs_bar_ret"] = d2_tail_abs_bar_ret
     out["d2_bar_ret_iqr"] = d2_bar_ret_iqr
@@ -257,7 +368,6 @@ def compute_fields(bars: pd.DataFrame) -> pd.DataFrame:
     out["d2_ret_kurt_intra"] = kurt
     out["d2_bar_up_share"] = d2_bar_up_share
     out["d2_pos_ret_mass"] = d2_pos_ret_mass
-    out["d2_large_move_vol_share"] = d2_large_move_vol_share
     out["d2_ret_autocorr1"] = d2_ret_autocorr1
     return out[["code"] + FEATURE_NAMES].sort_values("code").reset_index(drop=True)
 
@@ -272,6 +382,7 @@ def list_output_days(output_root: Path) -> list[str]:
 
 
 def resolve_bar_path(five_min_root: Path, day: str) -> Path | None:
+    """Daily fields require the full-session panel; morning provisional is not enough."""
     daily = five_min_root / f"sz_daily_{day}.fea"
     return daily if daily.is_file() else None
 
@@ -281,13 +392,15 @@ def update_feature_metadata(
     meta_dir: Path,
     start: str,
     end: str,
-    n_stocks: int,
+    n_stocks: int | None,
     n_days: int,
     five_min_root: Path,
 ) -> None:
     meta_dir.mkdir(parents=True, exist_ok=True)
     path = meta_dir / "feature_list.json"
     payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if n_stocks is None:
+        n_stocks = int(payload.get("n_stocks") or 0)
     payload.update(
         {
             "batch": BATCH_NAME,
@@ -303,14 +416,13 @@ def update_feature_metadata(
             "bar_window": "09:35-15:00",
             "n_bars": N_BARS,
             "date_semantics": "source_day",
-            "inspired_by": "bs5m_v2",
         }
     )
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Compute unadjusted 5m_daily_v2 fields")
+    parser = argparse.ArgumentParser(description="Compute unadjusted daily 5m fields")
     parser.add_argument("--five-min-root", default=FIVE_MIN_ROOT)
     parser.add_argument("--output-root", default=DAILY_DIR)
     dates = parser.add_mutually_exclusive_group(required=False)
@@ -355,14 +467,15 @@ def main(argv: list[str] | None = None) -> int:
         if bar_path is None:
             print(f"[skip] {day} missing 5m daily panel")
             continue
-        fields = compute_fields(load_session_bars(bar_path))
+        bars = load_session_bars(bar_path)
+        fields = compute_fields(bars)
         fields.to_feather(output_path)
         written += 1
         stock_counts.append(int(fields["code"].nunique()))
         if written == 1 or written % 50 == 0 or day == target_days[-1]:
             print(f"[write] {day} rows={len(fields)} -> {output_path}")
 
-    n_stocks = max(stock_counts) if stock_counts else 0
+    n_stocks = max(stock_counts) if stock_counts else None
     output_days = list_output_days(output_root)
     meta_start = (
         pd.Timestamp(output_days[0]).strftime("%Y-%m-%d")

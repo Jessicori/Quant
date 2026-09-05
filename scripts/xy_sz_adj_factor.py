@@ -75,8 +75,14 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise SystemExit(
         "AmazingData adj-factor cache writes HDF5; install tables in this Python "
-        "(pip install tables)."
+        "(pip install tables), or use /home/wzw/Quant/fresearch/alphagen/.venv/bin/python"
     ) from exc
+
+if tuple(int(x) for x in pd.__version__.split(".")[:2]) < (2, 0):
+    raise SystemExit(
+        f"adj-factor HDF5 cache needs pandas 2 (this Python has {pd.__version__}). "
+        "Use /home/wzw/Quant/fresearch/alphagen/.venv/bin/python"
+    )
 
 DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data/adj_factor/fea"
 OUTPUT_COLUMNS = ["symbol", "adj_factor_bwd", "adj_factor_bwd_acc", "created_at"]

@@ -1,8 +1,8 @@
 """Canonical unadjusted daily fields from full-session 5-minute bars (09:35-15:00).
 
-Only fields that require the intraday 5m path are kept. Pure daily-OHLCV geometry,
-overnight gaps, and morning-window duplicates (e.g. open30 return / open30 volume
-share) are intentionally excluded; those already exist as 1d or morning factors.
+26 columns: 12 path fields plus 14 d2_* fields. Pure daily-OHLCV geometry,
+overnight gaps, morning-window duplicates, d_high_low_order, d_close30_vs_prior,
+d_ret_lunch, d_pm_reversal, d2_max_abs_bar_ret, and d2_signed_shock are excluded.
 """
 
 from __future__ import annotations
@@ -11,16 +11,18 @@ from datetime import datetime, timedelta
 from typing import Final
 
 
-BATCH_NAME: Final = "5m_daily_v1"
+BATCH_NAME: Final = "5m/daily_v1"
 FIVE_MIN_ROOT: Final = "/home/wzw/Quant/data/raw_data/5m/fea"
-FIELD_ROOT: Final = "/home/wzw/Quant/data/fields/5m_daily_v1"
+FIELD_ROOT: Final = "/home/wzw/Quant/data/fields/5m/daily_v1"
 DAILY_DIR: Final = f"{FIELD_ROOT}/daily"
 META_DIR: Final = f"{FIELD_ROOT}/meta"
 
 EPS: Final = 1e-12
 CORR_MIN_PAIRS: Final = 10
 REALIZED_VOL_MIN: Final = 3
+MOMENT_MIN: Final = 5
 DEFAULT_START: Final = "2021-01-01"
+TAIL_K: Final = 3
 
 BAR_COLUMNS: Final = (
     "code",
@@ -63,26 +65,38 @@ PM_INDEX: Final = [CLOCK_INDEX[clock] for clock in PM_CLOCKS]
 CLOSE30_INDEX: Final = [CLOCK_INDEX[clock] for clock in CLOSE30_CLOCKS]
 
 FEATURE_NAMES: Final[list[str]] = [
-    # session path timing
     "d_high_time",
     "d_low_time",
-    "d_high_low_order",
     "d_vol_peak_time",
-    # session returns / structure
     "d_ret_close30",
-    "d_close30_vs_prior",
-    "d_ret_lunch",
     "d_pm_ret",
     "d_am_pm_ret_diff",
-    "d_pm_reversal",
-    # volume structure
     "d_vol_close30_share",
     "d_vol_am_share",
-    # range / volatility structure
     "d_range_am_pm_ratio",
     "d_realized_vol",
     "d_rv_am_pm_ratio",
     "d_corr_pv",
+    "d2_vol_up_ratio",
+    "d2_amt_up_ratio",
+    "d2_vol_imbalance",
+    "d2_large_move_vol_share",
+    "d2_max_up_bar_ret",
+    "d2_min_bar_ret",
+    "d2_median_abs_bar_ret",
+    "d2_tail_abs_bar_ret",
+    "d2_bar_ret_iqr",
+    "d2_ret_skew_intra",
+    "d2_ret_kurt_intra",
+    "d2_bar_up_share",
+    "d2_pos_ret_mass",
+    "d2_ret_autocorr1",
 ]
 
-assert len(FEATURE_NAMES) == 16
+assert len(FEATURE_NAMES) == 26
+assert "d_high_low_order" not in FEATURE_NAMES
+assert "d_close30_vs_prior" not in FEATURE_NAMES
+assert "d_ret_lunch" not in FEATURE_NAMES
+assert "d_pm_reversal" not in FEATURE_NAMES
+assert "d2_max_abs_bar_ret" not in FEATURE_NAMES
+assert "d2_signed_shock" not in FEATURE_NAMES

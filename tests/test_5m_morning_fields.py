@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import importlib
+import importlib.util
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -9,10 +9,36 @@ import numpy as np
 import pandas as pd
 
 
-SCRIPT_DIR = Path(__file__).parents[1] / "data" / "fields" / "5m_morning_v1" / "scripts"
-sys.path.insert(0, str(SCRIPT_DIR))
-compute_morning_fields = importlib.import_module("compute_morning_fields")
-field_defs = importlib.import_module("field_defs")
+SCRIPT_DIR = Path(__file__).parents[1] / "data" / "fields" / "5m" / "morning_v1"
+
+
+def _load_batch(script_dir: Path, compute_filename: str, prefix: str):
+    defs_name = f"{prefix}_field_defs"
+    compute_name = f"{prefix}_compute"
+    defs_spec = importlib.util.spec_from_file_location(defs_name, script_dir / "field_defs.py")
+    defs = importlib.util.module_from_spec(defs_spec)
+    sys.modules[defs_name] = defs
+    previous = sys.modules.get("field_defs")
+    sys.modules["field_defs"] = defs
+    try:
+        defs_spec.loader.exec_module(defs)
+        compute_spec = importlib.util.spec_from_file_location(
+            compute_name, script_dir / compute_filename
+        )
+        compute = importlib.util.module_from_spec(compute_spec)
+        sys.modules[compute_name] = compute
+        compute_spec.loader.exec_module(compute)
+    finally:
+        if previous is not None:
+            sys.modules["field_defs"] = previous
+        else:
+            sys.modules.pop("field_defs", None)
+    return compute, defs
+
+
+compute_morning_fields, field_defs = _load_batch(
+    SCRIPT_DIR, "compute_morning_fields.py", "morning_v1"
+)
 
 
 def make_bars(code: str = "SZSE.000001") -> pd.DataFrame:
@@ -66,25 +92,30 @@ def test_compute_fields_matches_manual_formulas(tmp_path):
     close_11 = raw.loc[clocks == "11:00", "close"].iloc[0]
 
     assert list(fields.columns) == ["code"] + field_defs.FEATURE_NAMES
+    assert "m_gap_fill" not in fields.columns
+    assert "m_overnight_vs_am" not in fields.columns
+    assert "m_high_time" not in fields.columns
     assert row["code"] == "szse.000001"
-    assert np.isclose(row["m_kmid"], (m_close - m_open) / m_open)
+    assert np.isclose(row["m_kmid"], (m_close - 9.8) / 9.8)
     assert np.isclose(row["m_klen"], (m_high - m_low) / m_open)
     assert np.isclose(row["m_gap_open"], m_open / 9.8 - 1)
     assert np.isclose(row["m_ret_open30"], close_10 / m_open - 1)
     assert np.isclose(row["m_ret_close30"], m_close / close_11 - 1)
     assert np.isclose(row["m_vwap_dev"], m_close / (m_amount / m_volume) - 1)
-    assert np.isclose(row["m_high_time"], 4 / 23)
+    close15_mask = clocks >= "11:20"
+    assert np.isclose(row["m_vol_close15_share"], raw.loc[close15_mask, "volume"].sum() / m_volume)
     assert np.isfinite(row["m_realized_vol"])
     assert np.isfinite(row["m_corr_pv"])
     assert 0.0 < row["m_vol_open30_share"] < 1.0
+    assert 0.0 < row["m_vol_close15_share"] < 1.0
 
 
-def test_gap_fill_is_nan_when_overnight_gap_is_tiny(tmp_path):
+def test_gap_fill_is_not_written(tmp_path):
     raw = make_bars()
     bars = compute_morning_fields.load_morning_bars(write_bars(tmp_path, raw))
     prev_close = pd.Series({"szse.000001": float(raw["open"].iloc[0])})
     row = compute_morning_fields.compute_fields(bars, prev_close).iloc[0]
-    assert not np.isfinite(row["m_gap_fill"])
+    assert "m_gap_fill" not in row.index
     assert np.isclose(row["m_gap_open"], 0.0)
 
 
@@ -117,3 +148,15 @@ def test_daily_panel_is_preferred_over_provisional_morning_panel(tmp_path):
 def test_parse_yyyymmdd_accepts_dash_or_compact():
     assert compute_morning_fields.parse_yyyymmdd("20260817") == "20260817"
     assert compute_morning_fields.parse_yyyymmdd("2026-08-17") == "20260817"
+
+
+def test_batch_name_and_layout():
+    assert field_defs.BATCH_NAME == "5m/morning_v1"
+    assert field_defs.FIELD_ROOT.endswith("/5m/morning_v1")
+    assert field_defs.MORNING_DIR.endswith("/morning")
+    assert len(field_defs.FEATURE_NAMES) == 14
+    assert "m_gap_fill" not in field_defs.FEATURE_NAMES
+    assert "m_overnight_vs_am" not in field_defs.FEATURE_NAMES
+    assert "m_high_time" not in field_defs.FEATURE_NAMES
+    assert "m_vol_close15_share" in field_defs.FEATURE_NAMES
+    assert field_defs.CLOSE15_CLOCKS == {"11:20", "11:25", "11:30"}

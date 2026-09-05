@@ -1,5 +1,5 @@
 {
-  "batch": "5m_morning_v1",
+  "batch": "5m/morning_v1",
   "availability": "morning",
   "adjustment": "none",
   "source_5m": "/home/wzw/Quant/data/raw_data/5m/fea",
@@ -11,24 +11,23 @@
     "m_klow",
     "m_ksft2",
     "m_gap_open",
-    "m_gap_fill",
-    "m_overnight_vs_am",
     "m_ret_open30",
     "m_ret_close30",
     "m_open30_vs_rest",
-    "m_high_time",
     "m_vwap_dev",
     "m_realized_vol",
     "m_corr_pv",
-    "m_vol_open30_share"
+    "m_vol_open30_share",
+    "m_vol_close15_share"
   ],
   "start": "2021-01-04",
-  "end": "2026-08-25",
-  "n_stocks": 2895,
-  "n_days": 1368,
+  "end": "2026-09-04",
+  "n_stocks": 2893,
+  "n_days": 1376,
   "lookback_days": {
     "maximum": 1
   },
   "bar_window": "09:35-11:30",
-  "n_bars": 24
+  "n_bars": 24,
+  "date_semantics": "source_day"
 }

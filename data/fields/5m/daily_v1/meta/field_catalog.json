@@ -1,0 +1,189 @@
+{
+  "batch": "5m/daily_v1",
+  "adjustment": "none",
+  "formula_convention": "All prices, volume, and amount are raw/unadjusted. Session bars are the 48 5-minute eob slots from 09:35-11:30 and 13:05-15:00. File date is the source trading day; no execution-day shift is applied in this batch. Rolling multi-day operations are not used.",
+  "excluded_duplicates": {
+    "vs_1d_daily": [
+      "d_kmid",
+      "d_klen",
+      "d_kup",
+      "d_klow",
+      "d_ksft2",
+      "d_gap_open",
+      "d_gap_fill",
+      "d_overnight_vs_day",
+      "d_vwap_dev"
+    ],
+    "vs_5m_morning_v1": [
+      "d_ret_open30",
+      "d_vol_open30_share",
+      "d_open30_vs_rest"
+    ]
+  },
+  "dropped": [
+    "d_high_low_order",
+    "d_close30_vs_prior",
+    "d_ret_lunch",
+    "d_pm_reversal",
+    "d2_max_abs_bar_ret",
+    "d2_signed_shock"
+  ],
+  "fields": {
+    "d_high_time": {
+      "category": "timing",
+      "formula": "first_index_of_max(bar_high)/47",
+      "lookback": 0,
+      "meaning": "全日最高价首次出现时刻，0 靠近开盘，1 靠近 15:00。"
+    },
+    "d_low_time": {
+      "category": "timing",
+      "formula": "first_index_of_min(bar_low)/47",
+      "lookback": 0,
+      "meaning": "全日最低价首次出现时刻，0 靠近开盘，1 靠近 15:00。"
+    },
+    "d_vol_peak_time": {
+      "category": "timing",
+      "formula": "first_index_of_max(bar_volume)/47",
+      "lookback": 0,
+      "meaning": "全日成交量峰值首次出现时刻。"
+    },
+    "d_ret_close30": {
+      "category": "session",
+      "formula": "d_close/close_14:30-1",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟收益：15:00 收盘相对 14:30 收盘。"
+    },
+    "d_pm_ret": {
+      "category": "session",
+      "formula": "d_close/open_13:05-1",
+      "lookback": 0,
+      "meaning": "下午盘收益（13:05-15:00）。"
+    },
+    "d_am_pm_ret_diff": {
+      "category": "session",
+      "formula": "(close_11:30/d_open-1)-d_pm_ret",
+      "lookback": 0,
+      "meaning": "上午收益减下午收益。"
+    },
+    "d_vol_close30_share": {
+      "category": "volume",
+      "formula": "sum(volume[14:35-15:00])/d_volume",
+      "lookback": 0,
+      "meaning": "尾盘 30 分钟成交量占全日比重。"
+    },
+    "d_vol_am_share": {
+      "category": "volume",
+      "formula": "sum(volume[09:35-11:30])/d_volume",
+      "lookback": 0,
+      "meaning": "上午成交量占全日比重。"
+    },
+    "d_range_am_pm_ratio": {
+      "category": "volatility",
+      "formula": "(am_high-am_low)/(pm_high-pm_low)",
+      "lookback": 0,
+      "meaning": "上午振幅相对下午振幅。"
+    },
+    "d_realized_vol": {
+      "category": "volatility",
+      "formula": "Std(bar_ret,ddof=1)*sqrt(48)",
+      "lookback": 0,
+      "meaning": "全日 5 分钟已实现波动。"
+    },
+    "d_rv_am_pm_ratio": {
+      "category": "volatility",
+      "formula": "(Std(am_bar_ret,ddof=1)*sqrt(24))/(Std(pm_bar_ret,ddof=1)*sqrt(24))",
+      "lookback": 0,
+      "meaning": "上午已实现波动相对下午已实现波动。"
+    },
+    "d_corr_pv": {
+      "category": "microstructure",
+      "formula": "Corr(bar_ret[1:],Delta(volume)[1:])",
+      "lookback": 0,
+      "meaning": "全日价变与量变的同期相关；样本不足或零波动为 NaN。"
+    },
+    "d2_vol_up_ratio": {
+      "category": "volume_price",
+      "formula": "sum(volume[bar_ret>0])/sum(volume)",
+      "lookback": 0,
+      "meaning": "上涨 5 分钟 K 成交量占全日比重。"
+    },
+    "d2_amt_up_ratio": {
+      "category": "volume_price",
+      "formula": "sum(amount[bar_ret>0])/sum(amount)",
+      "lookback": 0,
+      "meaning": "上涨 5 分钟 K 成交额占全日比重。"
+    },
+    "d2_vol_imbalance": {
+      "category": "volume_price",
+      "formula": "(sum(volume[bar_ret>0])-sum(volume[bar_ret<0]))/sum(volume)",
+      "lookback": 0,
+      "meaning": "上涨量减下跌量后占全日成交量的净失衡。"
+    },
+    "d2_large_move_vol_share": {
+      "category": "volume_price",
+      "formula": "sum(volume[abs(bar_ret)>=quantile(abs(bar_ret),0.5)])/sum(volume)",
+      "lookback": 0,
+      "meaning": "绝对收益不低于当日中位数的 bar 成交量占比。"
+    },
+    "d2_max_up_bar_ret": {
+      "category": "extremes",
+      "formula": "max(bar_ret[bar_ret>0])",
+      "lookback": 0,
+      "meaning": "当日最大单根上涨 5 分钟收益；无上涨 bar 为 NaN。"
+    },
+    "d2_min_bar_ret": {
+      "category": "extremes",
+      "formula": "min(bar_ret)",
+      "lookback": 0,
+      "meaning": "当日最小（最负）5 分钟收益。"
+    },
+    "d2_median_abs_bar_ret": {
+      "category": "extremes",
+      "formula": "quantile(abs(bar_ret),0.5)",
+      "lookback": 0,
+      "meaning": "5 分钟绝对收益的中位数，刻画典型冲击规模。"
+    },
+    "d2_tail_abs_bar_ret": {
+      "category": "extremes",
+      "formula": "mean(largest_3(abs(bar_ret)))",
+      "lookback": 0,
+      "meaning": "最大的 3 根绝对 5 分钟收益均值。"
+    },
+    "d2_bar_ret_iqr": {
+      "category": "distribution",
+      "formula": "quantile(bar_ret,0.75)-quantile(bar_ret,0.25)",
+      "lookback": 0,
+      "meaning": "5 分钟收益的四分位距。"
+    },
+    "d2_ret_skew_intra": {
+      "category": "distribution",
+      "formula": "m3/m2^1.5, m_k=mean((bar_ret-mean)^k)",
+      "lookback": 0,
+      "meaning": "全日 5 分钟收益偏度；正值右偏。"
+    },
+    "d2_ret_kurt_intra": {
+      "category": "distribution",
+      "formula": "m4/m2^2-3, m_k=mean((bar_ret-mean)^k)",
+      "lookback": 0,
+      "meaning": "全日 5 分钟收益超额峰度。"
+    },
+    "d2_bar_up_share": {
+      "category": "distribution",
+      "formula": "count(bar_ret>0)/count(finite(bar_ret))",
+      "lookback": 0,
+      "meaning": "上涨 5 分钟 K 线占比。"
+    },
+    "d2_pos_ret_mass": {
+      "category": "distribution",
+      "formula": "sum(max(bar_ret,0))/sum(abs(bar_ret))",
+      "lookback": 0,
+      "meaning": "正收益幅度占全部绝对收益幅度的比重。"
+    },
+    "d2_ret_autocorr1": {
+      "category": "microstructure",
+      "formula": "Corr(bar_ret[0:47],bar_ret[1:48])",
+      "lookback": 0,
+      "meaning": "相邻 5 分钟收益一阶自相关；样本不足为 NaN。"
+    }
+  }
+}

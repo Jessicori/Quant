@@ -326,6 +326,14 @@ def existing_output(fea_root: Path, prefix: str, day: str) -> Path:
     return fea_root / f"{prefix}_{date_tag(day)}.fea"
 
 
+def drop_morning_after_daily(fea_root: Path, day: str, logger: logging.Logger) -> None:
+    """Daily 5m/tick panels contain the morning session; do not keep both files."""
+    morning = existing_output(fea_root, "sz_morning", day)
+    if morning.is_file():
+        morning.unlink()
+        logger.info("DROP morning after daily %s -> %s", day, morning)
+
+
 def write_day_from_parts(
     day: str,
     part_files: list[Path],

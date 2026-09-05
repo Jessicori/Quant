@@ -7,7 +7,7 @@ Input:
     data/raw_data/1d/fea/sz_daily_{YYYYMMDD}.fea    (previous close, unadjusted)
 
 Output:
-    data/fields/5m_morning_v1/morning/{YYYYMMDD}.fea
+    data/fields/5m/morning_v1/morning/{YYYYMMDD}.fea
 """
 
 from __future__ import annotations
@@ -32,13 +32,13 @@ from field_defs import (  # noqa: E402
     CLOSE_11,
     CLOSE_1130,
     CORR_MIN_PAIRS,
+    CLOSE15_CLOCKS,
     DAILY_1D_ROOT,
     DEFAULT_START,
     EPS,
     FEATURE_NAMES,
     FIELD_ROOT,
     FIVE_MIN_ROOT,
-    GAP_FILL_MIN_REL,
     META_DIR,
     MORNING_CLOCKS,
     MORNING_DIR,
@@ -160,12 +160,6 @@ def _row_std(values: np.ndarray) -> np.ndarray:
     return np.where(counts >= REALIZED_VOL_MIN, result, np.nan)
 
 
-def _first_argmax(values: np.ndarray) -> np.ndarray:
-    filled = np.where(np.isfinite(values), values, -np.inf)
-    index = filled.argmax(axis=1).astype(float)
-    return np.where(np.isfinite(values).any(axis=1), index / float(N_BARS - 1), np.nan)
-
-
 def compute_fields(bars: pd.DataFrame, prev_close: pd.Series) -> pd.DataFrame:
     if bars.empty:
         return pd.DataFrame(columns=["code"] + FEATURE_NAMES)
@@ -201,18 +195,14 @@ def compute_fields(bars: pd.DataFrame, prev_close: pd.Series) -> pd.DataFrame:
     close_11 = close_px[CLOCK_INDEX[CLOSE_11]]
 
     candle_range = m_high - m_low
-    m_kmid = _safe_div(last_close - first_open, first_open)
+    prev = prev_close.reindex(open_px.index)
+    m_kmid = _safe_div(last_close - prev, prev)
     m_klen = _safe_div(candle_range, first_open)
     m_kup = _safe_div(m_high - np.maximum(first_open, last_close), first_open)
     m_klow = _safe_div(np.minimum(first_open, last_close) - m_low, first_open)
     m_ksft2 = _safe_div(2 * last_close - m_high - m_low, candle_range.replace(0, np.nan))
 
-    prev = prev_close.reindex(open_px.index)
     m_gap_open = _safe_div(first_open, prev) - 1.0
-    rel_gap = (first_open - prev).abs() / prev.abs().replace(0, np.nan)
-    m_gap_fill = _safe_div(first_open - last_close, first_open - prev)
-    m_gap_fill = m_gap_fill.where(rel_gap >= GAP_FILL_MIN_REL)
-    m_overnight_vs_am = m_gap_open - m_kmid
 
     m_ret_open30 = _safe_div(close_10, first_open) - 1.0
     m_ret_close30 = _safe_div(last_close, close_11) - 1.0
@@ -222,7 +212,9 @@ def compute_fields(bars: pd.DataFrame, prev_close: pd.Series) -> pd.DataFrame:
     vwap = _safe_div(m_amount, m_volume)
     m_vwap_dev = _safe_div(last_close, vwap) - 1.0
     open30_index = [CLOCK_INDEX[clock] for clock in sorted(OPEN30_CLOCKS)]
+    close15_index = [CLOCK_INDEX[clock] for clock in sorted(CLOSE15_CLOCKS)]
     m_vol_open30_share = _safe_div(volume[open30_index].sum(axis=1), m_volume)
+    m_vol_close15_share = _safe_div(volume[close15_index].sum(axis=1), m_volume)
 
     close_arr = close_px.to_numpy(dtype=float)
     open_arr = open_px.to_numpy(dtype=float)
@@ -236,7 +228,6 @@ def compute_fields(bars: pd.DataFrame, prev_close: pd.Series) -> pd.DataFrame:
 
     m_realized_vol = pd.Series(_row_std(bar_ret) * np.sqrt(N_BARS), index=open_px.index)
     m_corr_pv = pd.Series(_row_corr(bar_ret[:, 1:], dvol[:, 1:]), index=open_px.index)
-    m_high_time = pd.Series(_first_argmax(high_px.to_numpy(dtype=float)), index=open_px.index)
 
     out = pd.DataFrame({"code": codes})
     out["m_kmid"] = m_kmid.to_numpy()
@@ -245,16 +236,14 @@ def compute_fields(bars: pd.DataFrame, prev_close: pd.Series) -> pd.DataFrame:
     out["m_klow"] = m_klow.to_numpy()
     out["m_ksft2"] = m_ksft2.to_numpy()
     out["m_gap_open"] = m_gap_open.to_numpy()
-    out["m_gap_fill"] = m_gap_fill.to_numpy()
-    out["m_overnight_vs_am"] = m_overnight_vs_am.to_numpy()
     out["m_ret_open30"] = m_ret_open30.to_numpy()
     out["m_ret_close30"] = m_ret_close30.to_numpy()
     out["m_open30_vs_rest"] = m_open30_vs_rest.to_numpy()
-    out["m_high_time"] = m_high_time.to_numpy()
     out["m_vwap_dev"] = m_vwap_dev.to_numpy()
     out["m_realized_vol"] = m_realized_vol.to_numpy()
     out["m_corr_pv"] = m_corr_pv.to_numpy()
     out["m_vol_open30_share"] = m_vol_open30_share.to_numpy()
+    out["m_vol_close15_share"] = m_vol_close15_share.to_numpy()
     return out[["code"] + FEATURE_NAMES].sort_values("code").reset_index(drop=True)
 
 
@@ -280,7 +269,7 @@ def update_feature_metadata(
     meta_dir: Path,
     start: str,
     end: str,
-    n_stocks: int,
+    n_stocks: int | None,
     n_days: int,
     five_min_root: Path,
     daily_1d_root: Path,
@@ -288,6 +277,8 @@ def update_feature_metadata(
     meta_dir.mkdir(parents=True, exist_ok=True)
     path = meta_dir / "feature_list.json"
     payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if n_stocks is None:
+        n_stocks = int(payload.get("n_stocks") or 0)
     payload.update(
         {
             "batch": BATCH_NAME,
@@ -303,6 +294,7 @@ def update_feature_metadata(
             "lookback_days": {"maximum": 1},
             "bar_window": "09:35-11:30",
             "n_bars": N_BARS,
+            "date_semantics": "source_day",
         }
     )
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -374,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         if written == 1 or written % 50 == 0 or day == target_days[-1]:
             print(f"[write] {day} rows={len(fields)} -> {output_path}")
 
-    n_stocks = max(stock_counts) if stock_counts else 0
+    n_stocks = max(stock_counts) if stock_counts else None
     output_days = list_output_days(output_root)
     meta_start = pd.Timestamp(output_days[0]).strftime("%Y-%m-%d") if output_days else pd.Timestamp(start).strftime("%Y-%m-%d")
     meta_end = pd.Timestamp(output_days[-1]).strftime("%Y-%m-%d") if output_days else pd.Timestamp(end).strftime("%Y-%m-%d")

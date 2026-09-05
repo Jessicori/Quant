@@ -7,6 +7,7 @@ Modes:
            -> data/raw_data/5m/fea/sz_morning_{date}.fea
   daily    09:35-11:30 + 13:05-15:00 eob (48 bars)
            -> data/raw_data/5m/fea/sz_daily_{date}.fea
+           (deletes sz_morning_{date}.fea for the same day)
 
 AmazingData min5 ``kline_time`` is bar start. created_at is eob:
   created_at = kline_time + 5 minutes
@@ -54,6 +55,7 @@ from xy_sz_1d import (  # noqa: E402
     date_int,
     date_tag,
     existing_output,
+    drop_morning_after_daily,
     get_sz_symbols_for_period,
     is_transient,
     load_creds,
@@ -393,6 +395,8 @@ def run(args: argparse.Namespace) -> int:
                     "n_filled": 0, "path": str(output),
                 }
                 logger.warning("EMPTY %s: no AmazingData 5m rows", day)
+            if args.mode == "daily" and day_stats[day].get("status") == "ok":
+                drop_morning_after_daily(fea_root, day, logger)
         summary = {
             "mode": args.mode,
             "eob_clocks": clock_grid,
