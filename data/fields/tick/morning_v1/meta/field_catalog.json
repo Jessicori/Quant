@@ -1,0 +1,229 @@
+{
+  "batch": "tick/morning_v1",
+  "adjustment": "none",
+  "formula_convention": "Morning file date is the source day. Continuous-auction columns use 09:30:00-11:30:00 on a virtual 3-second grid: quote/cumulative state is forward-filled for omitted snapshots; last_volume and last_amount are zero-filled. Open-call columns use published 09:15:00-09:25:00 ticks only (no grid, no forward fill). ChiNext 09:25 often remains indicative (price=last_volume=0, a1=b1); then P_open=a1 and M_open=a1_v. A 09:30 continuous print is never the call open. Provider trade_type is never used. Directional trades use high-confidence signs from the preceding published best bid/ask, midpoint, and a non-carrying price-change fallback. All prices and quantities are raw/unadjusted. Rolling means are not stored as extra columns.",
+  "dropped": [
+    "ob_depth_slope_asym_tw",
+    "ob_microprice_dev_last",
+    "ob_flow_impact_corr",
+    "auc_px_rev_dn",
+    "auc_px_jump_std",
+    "auc_px_jump_lock",
+    "auc_bid_add_rate_pre20",
+    "auc_bid_cnl_rate_pre20",
+    "auc_bid_net_rate_pre20",
+    "auc_ask_add_rate_pre20",
+    "auc_ask_cnl_rate_pre20",
+    "auc_ask_net_rate_pre20",
+    "auc_bid_cnl_rate_lock",
+    "auc_ask_cnl_rate_lock",
+    "auc_px_rev_dn_2025",
+    "auc_px_jump_open",
+    "auc_bid_add_rate_2025",
+    "auc_ask_add_rate_2025",
+    "auc_add_imb_2025",
+    "auc_bid_add_rate_open",
+    "auc_ask_add_rate_open",
+    "auc_add_imb_open"
+  ],
+  "fields": {
+    "ob_bbo_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean((b1_v-a1_v)/(b1_v+a1_v)), 09:30-11:30",
+      "lookback": 0,
+      "meaning": "早盘最佳买卖档量失衡的时间均值；单边盘口可取 +1/-1。"
+    },
+    "ob_book5_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean(I5), 09:30-11:30; I5=(B-A)/(B+A)",
+      "lookback": 0,
+      "meaning": "早盘五档总挂量失衡的时间均值。"
+    },
+    "ob_book5_imb_last": {
+      "category": "book_imbalance",
+      "formula": "Mean(I5), 11:25-11:30",
+      "lookback": 0,
+      "meaning": "11:25-11:30 最后五分钟平均五档量失衡，不是单点 LastValid。"
+    },
+    "ob_book5_imb_chg": {
+      "category": "book_imbalance",
+      "formula": "Mean(I5, 11:15-11:30)-Mean(I5, 09:30-10:00)",
+      "lookback": 0,
+      "meaning": "尾盘一刻钟五档失衡均值相对开盘半小时均值的漂移。"
+    },
+    "ob_book5_imb_std": {
+      "category": "book_imbalance",
+      "formula": "Std(I5, ddof=1), 09:30-11:30",
+      "lookback": 0,
+      "meaning": "五档量失衡在早盘内的波动程度。"
+    },
+    "ob_book5_amt_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean((AmtB-AmtA)/(AmtB+AmtA)); Amt=sum(price_i*size_i) over 5 levels",
+      "lookback": 0,
+      "meaning": "五档金额失衡的时间均值；同量远档因价格更高对金额权重更大。"
+    },
+    "ob_book5_imb_slope_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean(I5-I1), 09:30-11:30",
+      "lookback": 0,
+      "meaning": "五档量失衡减一档量失衡，刻画远档相对近档的额外方向。"
+    },
+    "ob_book5_amt_log_tw": {
+      "category": "depth",
+      "formula": "Mean(ln(AmtB+AmtA+1)); Amt=sum(price_i*size_i) over 5 levels",
+      "lookback": 0,
+      "meaning": "五档买卖金额之和的自然对数时间均值，刻画盘口厚度。"
+    },
+    "ob_book5_amt_log_ratio_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean(ln((AmtB+1)/(AmtA+1)))",
+      "lookback": 0,
+      "meaning": "五档买金额相对卖金额的对数比时间均值。"
+    },
+    "ob_spread_x_depth_tw": {
+      "category": "liquidity",
+      "formula": "Mean(((a1-b1)/mid)/ln(AmtB+AmtA+1)); NaN if AmtB+AmtA≈0",
+      "lookback": 0,
+      "meaning": "相对价差除以五档金额对数厚度；金额近零时不定义。"
+    },
+    "ob_rel_spread_tw": {
+      "category": "liquidity",
+      "formula": "Mean((a1-b1)/mid)",
+      "lookback": 0,
+      "meaning": "最佳买卖相对价差的时间均值。"
+    },
+    "ob_rel_spread_p90": {
+      "category": "liquidity",
+      "formula": "P90((a1-b1)/mid)",
+      "lookback": 0,
+      "meaning": "相对价差的 90% 分位数。"
+    },
+    "ob_top1_depth_share_tw": {
+      "category": "depth",
+      "formula": "Mean((a1_v+b1_v)/(A+B))",
+      "lookback": 0,
+      "meaning": "最佳档深度占五档总深度的时间均值。"
+    },
+    "ob_bid_avg_price_lvl_tw": {
+      "category": "price_pressure",
+      "formula": "Mean((mid-AmtB/B)/mid); B=sum(b_i_v)",
+      "lookback": 0,
+      "meaning": "买五档量加权均价相对 mid 的折扣（按 mid 归一）。"
+    },
+    "ob_ask_avg_price_lvl_tw": {
+      "category": "price_pressure",
+      "formula": "Mean((AmtA/A-mid)/mid); A=sum(a_i_v)",
+      "lookback": 0,
+      "meaning": "卖五档量加权均价相对 mid 的溢价（按 mid 归一）。"
+    },
+    "ob_buy_slip_10w_tw": {
+      "category": "impact",
+      "formula": "Mean((P_ask(1e5)-a1)/a1) over 120 snapshots at HH:MM:30, 09:30:30-11:29:30; leftover at a5",
+      "lookback": 0,
+      "meaning": "买入 10 万元沿卖方五档吃单的 VWAP 相对卖一滑点。每分钟 :30 取一张盘口，早盘 120 点平均；五档不够时剩余按卖五价成交。"
+    },
+    "ob_buy_slip_50w_tw": {
+      "category": "impact",
+      "formula": "Mean((P_ask(5e5)-a1)/a1) over 120 snapshots at HH:MM:30, 09:30:30-11:29:30; leftover at a5",
+      "lookback": 0,
+      "meaning": "买入 50 万元沿卖方五档吃单的 VWAP 相对卖一滑点。每分钟 :30 取一张盘口，早盘 120 点平均；五档不够时剩余按卖五价成交。"
+    },
+    "ob_sell_slip_10w_tw": {
+      "category": "impact",
+      "formula": "Mean((b1-P_bid(1e5))/b1) over 120 snapshots at HH:MM:30, 09:30:30-11:29:30; leftover at b5",
+      "lookback": 0,
+      "meaning": "卖出 10 万元沿买方五档吃单的 VWAP 相对买一滑点。每分钟 :30 取一张盘口，早盘 120 点平均；五档不够时剩余按买五价成交。"
+    },
+    "ob_sell_slip_50w_tw": {
+      "category": "impact",
+      "formula": "Mean((b1-P_bid(5e5))/b1) over 120 snapshots at HH:MM:30, 09:30:30-11:29:30; leftover at b5",
+      "lookback": 0,
+      "meaning": "卖出 50 万元沿买方五档吃单的 VWAP 相对买一滑点。每分钟 :30 取一张盘口，早盘 120 点平均；五档不够时剩余按买五价成交。"
+    },
+    "ob_microprice_dev_tw": {
+      "category": "price_pressure",
+      "formula": "Mean((microprice-mid)/mid); microprice=(b1*a1_v+a1*b1_v)/(b1_v+a1_v)",
+      "lookback": 0,
+      "meaning": "一档微观价格相对中间价偏离的早盘时间均值。"
+    },
+    "ob_wmid15_dev_tw": {
+      "category": "price_pressure",
+      "formula": "Mean((wmid15-mid)/mid); wmid15=(b1*A+a1*B)/(B+A)",
+      "lookback": 0,
+      "meaning": "用买一/卖一价、五档总量加权的中间价相对 mid 的偏离。"
+    },
+    "ob_microprice_tilt_tw": {
+      "category": "price_pressure",
+      "formula": "Mean((wmid15-microprice)/mid)",
+      "lookback": 0,
+      "meaning": "深档挂量相对一档微价格的额外拉动。"
+    },
+    "ob_quote_churn": {
+      "category": "book_dynamics",
+      "formula": "Mean(sum(abs(q_t-q_{t-1}))/((depth_t+depth_{t-1})/2))",
+      "lookback": 0,
+      "meaning": "相邻 3 秒十档挂量变化率；衡量报价更新，不是撤单率。"
+    },
+    "ob_trade_imb_vol": {
+      "category": "trade_flow",
+      "formula": "sum(s_hat*last_volume)/sum(abs(s_hat)*last_volume)",
+      "lookback": 0,
+      "meaning": "高置信度自推断方向的早盘成交量净失衡；无法判定的成交不计入分母。"
+    },
+    "ob_trade_imb_amount": {
+      "category": "trade_flow",
+      "formula": "sum(s_hat*last_amount)/sum(abs(s_hat)*last_amount)",
+      "lookback": 0,
+      "meaning": "高置信度自推断方向的早盘成交额净失衡。"
+    },
+    "ob_trade_dir_vol_share": {
+      "category": "trade_flow",
+      "formula": "sum(abs(s_hat)*last_volume)/sum(last_volume)",
+      "lookback": 0,
+      "meaning": "正增量成交量中被方向规则判定的比例。"
+    },
+    "auc_px_ret_pre20": {
+      "category": "auction_price",
+      "formula": "P_lock/P_start-1",
+      "lookback": 0,
+      "meaning": "09:15 至 09:20 锁定量的虚拟开盘价收益。"
+    },
+    "auc_px_range_pre20": {
+      "category": "auction_price",
+      "formula": "(P_max-P_min)/P_start",
+      "lookback": 0,
+      "meaning": "09:15 至 09:20 虚拟开盘价振幅。"
+    },
+    "auc_px_rev_up": {
+      "category": "auction_price",
+      "formula": "max(P_max-P_lock,0)/P_start",
+      "lookback": 0,
+      "meaning": "09:20 前冲高后相对锁定价的回吐。"
+    },
+    "auc_px_ret_2025": {
+      "category": "auction_price",
+      "formula": "P_open/P_lock-1",
+      "lookback": 0,
+      "meaning": "09:20 锁定虚拟价至 09:25 开盘价的收益。主板/中小板用成交价；创业板 09:25 仍为指示盘口时用 a1。"
+    },
+    "auc_px_rev_up_2025": {
+      "category": "auction_price",
+      "formula": "max(P_max_2025-P_open,0)/P_lock",
+      "lookback": 0,
+      "meaning": "09:20-09:25 冲高后相对开盘价的回吐。"
+    },
+    "auc_unmatch_imb_2025": {
+      "category": "auction_unmatch",
+      "formula": "(Ub_last-Ua_last)/M_open",
+      "lookback": 0,
+      "meaning": "09:25 前最后一张竞价快照的净未匹配（买减卖）相对开盘撮合量。"
+    },
+    "auc_open_vol_share_am": {
+      "category": "auction_volume",
+      "formula": "M_open/V_am",
+      "lookback": 0,
+      "meaning": "集合竞价开盘撮合量占上午累计成交量的比重。分母为 11:30 及之前最后一张 tick 的 cum_volume。"
+    }
+  }
+}
