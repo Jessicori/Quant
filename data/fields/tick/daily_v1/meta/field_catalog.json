@@ -1,0 +1,122 @@
+{
+  "batch": "tick/daily_v1",
+  "adjustment": "none",
+  "formula_convention": "File date is the source day. Continuous-auction columns use 09:30:00-11:30:00 and 13:00:00-14:57:00 (closed, including 14:57:00) on a virtual 3-second grid: quote/cumulative state is forward-filled for omitted snapshots; last_volume and last_amount are zero-filled. Grids are never filled across lunch. Close-call columns use published 14:57:00-15:00:00 ticks only (no grid, no forward fill). The call start is the first indicative a1=b1>0 snapshot with last_volume=0 in [14:57:00, 15:00:00); a leftover 14:57:00 continuous print is skipped. The close is the first snapshot in [15:00:00, 15:01:00): trade prints use price and last_volume; otherwise indicative a1/a1_v. A 14:59 indicative print is never the close. Provider trade_type is never used. Directional trades use high-confidence signs from the preceding published best bid/ask, midpoint, and a non-carrying price-change fallback. Add/cancel rates use only adjacent pairs whose ten book prices are unchanged. All prices and quantities are raw/unadjusted. Rolling means are not stored as extra columns.",
+  "dropped": [
+    "obd_book5_imb_am_pm_diff",
+    "obd_book5_imb_lunch_chg",
+    "obd_book5_imb_close30",
+    "obd_bid_top1_share_tw",
+    "obd_ask_top1_share_tw",
+    "obd_rel_spread_am_pm_ratio",
+    "obd_spread_peak_time",
+    "obd_depth_lunch_chg",
+    "obd_microprice_dev_close30",
+    "obd_quote_churn_am_pm_ratio",
+    "obd_trade_imb_am_pm_diff",
+    "obd_trade_imb_close30",
+    "obd_flow_impact_am_pm_diff",
+    "obd_pm_flow_reversal",
+    "cac_px_range",
+    "cac_px_rev_up",
+    "cac_px_ret_vs_cont"
+  ],
+  "fields": {
+    "obd_bbo_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean((b1_v-a1_v)/(b1_v+a1_v)), 09:30-11:30 ∪ 13:00-14:57",
+      "lookback": 0,
+      "meaning": "全日连续竞价一档量失衡的时间均值；单边盘口可取 +1/-1。"
+    },
+    "obd_book5_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean(I5), 09:30-11:30 ∪ 13:00-14:57; I5=(B-A)/(B+A)",
+      "lookback": 0,
+      "meaning": "全日连续竞价五档量失衡的时间均值。不含 14:57 后收盘集合竞价。"
+    },
+    "obd_book5_imb_std": {
+      "category": "book_imbalance",
+      "formula": "Std(I5, ddof=1), 09:30-11:30 ∪ 13:00-14:57",
+      "lookback": 0,
+      "meaning": "全日连续竞价五档量失衡的波动。"
+    },
+    "obd_book5_amt_imb_tw": {
+      "category": "book_imbalance",
+      "formula": "Mean((AmtB-AmtA)/(AmtB+AmtA)); Amt=sum(price_i*size_i) over 5 levels",
+      "lookback": 0,
+      "meaning": "全日连续竞价五档金额失衡的时间均值。"
+    },
+    "obd_bid_add_rate": {
+      "category": "limit_support",
+      "formula": "sum(max(delta_bid_depth+sell_volume,0))/sum(prev_bid_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在买盘的成交后，相对原买盘深度的净挂买。"
+    },
+    "obd_ask_add_rate": {
+      "category": "limit_pressure",
+      "formula": "sum(max(delta_ask_depth+buy_volume,0))/sum(prev_ask_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在卖盘的成交后，相对原卖盘深度的净挂卖。"
+    },
+    "obd_bid_cancel_rate": {
+      "category": "cancellation",
+      "formula": "sum(max(-(delta_bid_depth+sell_volume),0))/sum(prev_bid_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在买盘的成交后，相对原买盘深度的净撤买。"
+    },
+    "obd_ask_cancel_rate": {
+      "category": "cancellation",
+      "formula": "sum(max(-(delta_ask_depth+buy_volume),0))/sum(prev_ask_depth)",
+      "lookback": 0,
+      "meaning": "十档价格不变的相邻格上，扣掉打在卖盘的成交后，相对原卖盘深度的净撤卖。"
+    },
+    "obd_rel_spread_close30": {
+      "category": "liquidity",
+      "formula": "Mean((a1-b1)/mid, 14:30:00-14:57:00)",
+      "lookback": 0,
+      "meaning": "尾盘连续竞价相对价差时间均值。列名 close30，窗到 14:57。"
+    },
+    "obd_quote_churn_close30": {
+      "category": "book_dynamics",
+      "formula": "Mean(quote_churn, 14:30:00-14:57:00)",
+      "lookback": 0,
+      "meaning": "尾盘连续竞价报价翻动。相邻对两端都须在连续竞价闭区间内。"
+    },
+    "obd_ret_1445_1457": {
+      "category": "close_continuous",
+      "formula": "P_1457/P_1445-1; P=last price>0 at or before the clock",
+      "lookback": 0,
+      "meaning": "14:45-14:57 收益率。端点用该时刻及之前最后有效成交价，不要求整点有原始 tick。"
+    },
+    "obd_rv_1445_1457": {
+      "category": "close_continuous",
+      "formula": "Std(mid_t/mid_{t-1}-1, ddof=1) on 3s pairs inside 14:45:00-14:57:00",
+      "lookback": 0,
+      "meaning": "该区间 3 秒中间价收益波动。有效收益少于 10 为 NaN。空盘口不把集合竞价虚拟价填进 mid。"
+    },
+    "obd_vol_share_1445_1457": {
+      "category": "close_continuous",
+      "formula": "(cum_volume[<=14:57]-cum_volume[<14:45])/cum_volume[15:00]",
+      "lookback": 0,
+      "meaning": "14:45-14:57 成交量占全日（含收盘撮合）成交量。"
+    },
+    "cac_px_ret": {
+      "category": "close_auction",
+      "formula": "P_close/P_start-1",
+      "lookback": 0,
+      "meaning": "收盘集合竞价指示起点到 15:00 撮合价的净涨跌。"
+    },
+    "cac_unmatch_imb": {
+      "category": "close_auction",
+      "formula": "(Ub_last-Ua_last)/M_close",
+      "lookback": 0,
+      "meaning": "15:00 前最后一张指示盘口净未匹配相对收盘撮合量。"
+    },
+    "cac_vol_share": {
+      "category": "close_auction",
+      "formula": "M_close/V_day",
+      "lookback": 0,
+      "meaning": "收盘撮合量占全日成交量。"
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "batch": "tick/daily_v1",
+  "availability": "daily",
+  "adjustment": "none",
+  "source_tick": "/home/wzw/Quant/data/raw_data/tick/fea",
+  "feature_names": [
+    "obd_bbo_imb_tw",
+    "obd_book5_imb_tw",
+    "obd_book5_imb_std",
+    "obd_book5_amt_imb_tw",
+    "obd_bid_add_rate",
+    "obd_ask_add_rate",
+    "obd_bid_cancel_rate",
+    "obd_ask_cancel_rate",
+    "obd_rel_spread_close30",
+    "obd_quote_churn_close30",
+    "obd_ret_1445_1457",
+    "obd_rv_1445_1457",
+    "obd_vol_share_1445_1457",
+    "cac_px_ret",
+    "cac_unmatch_imb",
+    "cac_vol_share"
+  ],
+  "lookback_days": {
+    "maximum": 0
+  },
+  "tick_window": "09:30:00-11:30:00+13:00:00-14:57:00",
+  "close_auction_window": "14:57:00-15:00:00",
+  "grid_seconds": 3,
+  "state_fill": "forward",
+  "flow_fill": "zero",
+  "auction_state_fill": "none",
+  "date_semantics": "source_day",
+  "start": "2026-09-01",
+  "end": "2026-09-01",
+  "n_stocks": 2898,
+  "n_days": 1
+}
