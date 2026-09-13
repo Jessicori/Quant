@@ -15,7 +15,7 @@ from .data import FeatureLabelStore
 from .losses import wpcc
 from .metrics import valid_criterion
 from .model import build_model
-from .xgb_model import build_xgb_model, save_xgb_model, xgb_predict
+from .xgb_model import build_xgb_model, load_xgb_model, save_xgb_model, xgb_predict
 
 
 def _eval_xgb_valid(
@@ -68,81 +68,116 @@ def train_one_fold_xgb(
     early_stopping_rounds: int = 50,
     n_jobs: int = -1,
     seed: int = 42,
-    objective: str = "rank:pairwise",
-    relevance_bins: int = 31,
+    objective: str = "reg:squarederror",
     top_pct: float = 0.10,
     ic_weight: float = 1.0,
     top_weight: float = 10.0,
     tag: str = "",
 ) -> object:
-    """按日 group → XGBRanker(rank:pairwise) + NDCG early stop → joblib 落盘。
+    """XGBRegressor(MSE) + 与 MLP 相同的 valid_criterion 早停，joblib 落盘。
 
-    训练 relevance 来自 MAD+zscore 后的日内分档；valid IC 仍对原始 y。
+    训练标签与 MLP 相同：截面 MAD+zscore 连续 y；验证 IC/Top 仍对原始 y。
+    每 eval_interval 棵树在验证日上算一次 valid_score，patience 按树数计。
     """
     prefix = f"{tag} " if tag else ""
     print(
         f"{prefix}pack train_days={len(train_dates)} valid_days={len(valid_dates)} "
-        f"label=MAD+zscore(k={store.made_k}) rank bins={relevance_bins} ...",
+        f"label=MAD+zscore(k={store.made_k}) objective={objective} ...",
         flush=True,
     )
-    x_train, y_train, train_groups, _ = store.get_xy_multi_grouped(
-        train_dates, relevance_bins=relevance_bins
-    )
-    x_valid, y_valid, valid_groups, _ = store.get_xy_multi_grouped(
-        valid_dates, relevance_bins=relevance_bins
-    )
+    x_train, y_train, _ = store.get_xy_multi(train_dates)
     x_train = np.asarray(x_train, dtype=np.float32)
-    y_train = np.asarray(y_train, dtype=np.int32)
-    x_valid = np.asarray(x_valid, dtype=np.float32)
-    y_valid = np.asarray(y_valid, dtype=np.int32)
+    y_train = np.asarray(y_train, dtype=np.float32)
+    eval_interval = max(1, min(10, int(early_stopping_rounds)))
     print(
-        f"{prefix}X_train={x_train.shape} groups={len(train_groups)} "
-        f"X_valid={x_valid.shape} groups={len(valid_groups)} "
-        f"objective={objective} bins={relevance_bins} device={device} "
+        f"{prefix}X_train={x_train.shape} "
+        f"objective={objective} device={device} "
         f"depth={max_depth} lr={learning_rate} subsample={subsample} "
         f"colsample={colsample_bytree} min_child={min_child_weight} "
-        f"reg_lambda={reg_lambda}",
+        f"reg_lambda={reg_lambda} eval_every={eval_interval} trees "
+        f"patience={early_stopping_rounds} trees",
         flush=True,
     )
 
     model = build_xgb_model(
         objective=objective,
-        n_estimators=n_estimators,
+        n_estimators=eval_interval,
         max_depth=max_depth,
         learning_rate=learning_rate,
         subsample=subsample,
         colsample_bytree=colsample_bytree,
         min_child_weight=min_child_weight,
         reg_lambda=reg_lambda,
-        early_stopping_rounds=early_stopping_rounds,
         n_jobs=n_jobs,
         device=device,
         seed=seed,
     )
-    model.fit(
-        x_train,
-        y_train,
-        group=train_groups,
-        eval_set=[(x_valid, y_valid)],
-        eval_group=[valid_groups],
-        verbose=False,
-    )
-    best_iter = getattr(model, "best_iteration", None)
-    if best_iter is None:
-        best_iter = n_estimators - 1
 
-    valid_score, valid_ic, valid_top = _eval_xgb_valid(
-        model,
-        store,
-        valid_dates,
-        top_pct=top_pct,
-        ic_weight=ic_weight,
-        top_weight=top_weight,
-    )
-    save_xgb_model(model, model_path)
+    best_score = -1e9
+    best_ic = 0.0
+    best_top = 0.0
+    best_trees = 0
+    trees_done = 0
+    xgb_model = None
+
+    while trees_done < n_estimators:
+        step = min(eval_interval, n_estimators - trees_done)
+        # xgb_model 续训时 n_estimators = 本轮新加的树数，不是累计总数
+        model.set_params(n_estimators=step)
+        model.fit(
+            x_train,
+            y_train,
+            xgb_model=xgb_model,
+            verbose=False,
+        )
+        trees_done += step
+        xgb_model = model.get_booster()
+        model.set_params(n_estimators=trees_done)
+
+        valid_score, valid_ic, valid_top = _eval_xgb_valid(
+            model,
+            store,
+            valid_dates,
+            top_pct=top_pct,
+            ic_weight=ic_weight,
+            top_weight=top_weight,
+        )
+        print(
+            f"{prefix}[{trees_done:>3}/{n_estimators}] "
+            f"valid_score={valid_score:.5f} ic={valid_ic:.5f} top={valid_top:.5f}",
+            flush=True,
+        )
+
+        if valid_score > best_score:
+            best_score = valid_score
+            best_ic = valid_ic
+            best_top = valid_top
+            best_trees = trees_done
+            save_xgb_model(model, model_path)
+
+        if trees_done - best_trees >= early_stopping_rounds:
+            print(
+                f"{prefix}early stop at trees={trees_done} (best={best_trees})",
+                flush=True,
+            )
+            break
+
+    if best_trees <= 0:
+        save_xgb_model(model, model_path)
+        best_trees = trees_done
+        best_score, best_ic, best_top = _eval_xgb_valid(
+            model,
+            store,
+            valid_dates,
+            top_pct=top_pct,
+            ic_weight=ic_weight,
+            top_weight=top_weight,
+        )
+
+    model = load_xgb_model(model_path)
     print(
-        f"{prefix}Best valid_score={valid_score:.5f} ic={valid_ic:.5f} "
-        f"top={valid_top:.5f} @ trees={best_iter + 1} → {model_path.name}",
+        f"{prefix}Best valid_score={best_score:.5f} ic={best_ic:.5f} "
+        f"top={best_top:.5f} @ trees={best_trees} → {model_path.name}",
         flush=True,
     )
     return model

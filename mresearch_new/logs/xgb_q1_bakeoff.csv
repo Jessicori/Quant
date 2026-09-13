@@ -1,0 +1,9 @@
+model,protocol,ic,top50_bp,top100_bp,top200_bp,top500_bp,cs_pearson_vs_xgb240,note
+ResNet_240,full 8-season Q1 slice,0.1232,-21.61,-17.97,-12.19,-8.53,0.887,NN reference
+XGB_240,full 8-season Q1 slice,0.1088,-18.79,-11.81,-10.70,-10.84,1.000,MSE baseline
+XGB_240_lossguide,full 8-season Q1 slice,0.1088,-15.13,-6.32,-10.45,-9.82,0.991,leaf-wise; 484d OOS Top50 worse than MSE
+XGB_q1_lgbm,2024Q1 4-fold 400 trees,0.1017,-17.81,-15.59,-11.89,-12.79,0.980,LightGBM MSE
+XGB_q1_pearson,2024Q1 4-fold 400 trees,0.1031,-9.90,-8.77,-5.93,-9.04,0.921,grouped Pearson obj; better Q1 head worse IC
+XGB_q1_huber,2024Q1 4-fold 400 trees,0.0977,-28.06,-24.07,-21.02,-17.88,0.972,reg:pseudohubererror
+XGB_q1_lgbm_pearson,2024Q1 4-fold 400 trees,0.0896,-25.46,-17.39,-14.21,-12.16,,LightGBM + Pearson
+XGB_q1_mae,2024Q1 4-fold 400 trees,0.0867,-37.29,-30.55,-24.32,-20.01,0.927,reg:absoluteerror

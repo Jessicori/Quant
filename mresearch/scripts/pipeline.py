@@ -104,7 +104,6 @@ def _run_fold_job(store: FeatureLabelStore, cfg: Config, job: dict) -> Tuple[int
             n_jobs=cfg.xgb_n_jobs,
             seed=cfg.seed,
             objective=cfg.xgb_objective,
-            relevance_bins=cfg.xgb_relevance_bins,
             top_pct=cfg.valid_top_pct,
             ic_weight=cfg.valid_score_ic_weight,
             top_weight=cfg.valid_score_top_weight,
@@ -195,8 +194,9 @@ def run_pipeline(cfg: Config) -> pd.DataFrame:
         )
     elif is_xgb_arch(cfg.arch):
         print(
-            f"[cfg] xgb objective={cfg.xgb_objective} relevance_bins={cfg.xgb_relevance_bins} "
-            f"rank_label=MAD+zscore(k={cfg.made_k}) "
+            f"[cfg] xgb objective={cfg.xgb_objective} "
+            f"train_y=MAD+zscore(k={cfg.made_k}) "
+            f"early_stop=valid_criterion(ic+top) patience={cfg.xgb_early_stopping_rounds} trees "
             f"n_estimators={cfg.xgb_n_estimators} "
             f"max_depth={cfg.xgb_max_depth} lr={cfg.xgb_learning_rate} "
             f"subsample={cfg.xgb_subsample} colsample={cfg.xgb_colsample_bytree} "

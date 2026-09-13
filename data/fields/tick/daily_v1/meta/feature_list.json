@@ -31,8 +31,8 @@
   "flow_fill": "zero",
   "auction_state_fill": "none",
   "date_semantics": "source_day",
-  "start": "2026-09-01",
-  "end": "2026-09-01",
-  "n_stocks": 2898,
-  "n_days": 1
+  "start": "2021-01-04",
+  "end": "2026-09-11",
+  "n_stocks": 2899,
+  "n_days": 1381
 }

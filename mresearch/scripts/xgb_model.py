@@ -27,7 +27,7 @@ def _resolve_xgb_device(device: str) -> str:
 
 def build_xgb_model(
     *,
-    objective: str = "rank:pairwise",
+    objective: str = "reg:squarederror",
     n_estimators: int = 500,
     max_depth: int = 4,
     learning_rate: float = 0.03,
@@ -35,7 +35,6 @@ def build_xgb_model(
     colsample_bytree: float = 0.3,
     min_child_weight: float = 20.0,
     reg_lambda: float = 3.0,
-    early_stopping_rounds: int = 50,
     n_jobs: int = -1,
     device: str = "cpu",
     seed: int = 42,
@@ -44,7 +43,7 @@ def build_xgb_model(
 
     xgb_device = _resolve_xgb_device(device)
     obj = objective.lower().strip()
-    if obj not in ("rank:pairwise", "rank:ndcg", "rank:map"):
+    if obj not in ("reg:squarederror", "reg:squaredlogerror", "reg:pseudohubererror"):
         raise ValueError(f"unsupported xgb objective={objective!r}")
 
     kwargs = dict(
@@ -56,7 +55,6 @@ def build_xgb_model(
         colsample_bytree=colsample_bytree,
         min_child_weight=min_child_weight,
         reg_lambda=reg_lambda,
-        early_stopping_rounds=early_stopping_rounds,
         tree_method="hist",
         device=xgb_device,
         random_state=seed,
@@ -64,7 +62,7 @@ def build_xgb_model(
     )
     if xgb_device == "cpu":
         kwargs["n_jobs"] = n_jobs
-    return xgb.XGBRanker(**kwargs)
+    return xgb.XGBRegressor(**kwargs)
 
 
 def save_xgb_model(model: Any, path: Union[str, Path]) -> None:
