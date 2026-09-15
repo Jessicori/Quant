@@ -56,11 +56,17 @@ factor_library/tmp/
 # Frozen 240-factor zoo (renamed live tree; do not track the replica)
 factor_library/factorZoo_legacy_240/
 
-# Model weights, train cache, backtest dumps
+# 模型权重、训练缓存、回测产物
 mresearch/model/
 mresearch/cache/
 mresearch/logs/
 mresearch/results/
+OOS/model/
+OOS/cache/
+OOS/logs/
+OOS/results/
+trade/cache/
+trade/results/
 
 # Wide feature tables exported for training
 factors/features/

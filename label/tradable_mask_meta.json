@@ -1,14 +1,17 @@
 {
-  "version": 3,
+  "version": 4,
   "path": "/home/wzw/Quant/label/tradable_mask.fea",
-  "rules": {
-    "has_label": "finite(label_1.y): missing D 13:05 entry or D+1 open ≈ halt/untradable",
-    "not_limit_up": "union of (1) 13:05 unadjusted open >= 10%/20% limit price and (2) last morning tick <=11:30:00 has all ask px/vol = 0; missing tick is not limit-up",
-    "not_st": "placeholder True; ST 5% seal is covered by empty ask"
-  },
-  "n_rows": 1394404,
-  "can_buy_rate": 0.9711812358541714,
-  "limit_up_rate": 0.011121597471034219,
-  "empty_ask_rate": 0.01092222913875749,
-  "missing_tick_days": 0
+  "source": "label/tradable_mask/{YYYYMMDD}.fea",
+  "columns": ["date", "code", "can_buy", "can_sell"],
+  "can_buy": "a1 * a1_v yuan (ask1 notional, max buy without walking the book)",
+  "can_sell": "b1 * b1_v yuan (bid1 notional, max sell without walking the book)",
+  "missing_book": "0",
+  "snapshot": "last tick with local clock <= 11:30:00",
+  "n_rows": 1842925,
+  "n_days": 645,
+  "n_stocks": 2953,
+  "buy_positive_rate": 0.987930,
+  "date_start": "20240102",
+  "date_end": "20260831",
+  "boolean_v3_stash": "label/_stash/tradable_mask_bool_20240102_20260831.fea"
 }

@@ -6,7 +6,7 @@
 
 ```text
 D-1 收盘 / D 日 11:30 早盘   →  因子可用
-                D 日 13:00  →  买入（执行日）
+                D 日 13:00  →  买入（执行日；5m 13:05 open）
            D+1  09:30 或 13:00 →  卖出（见 label_1 / label_2）
 ```
 
@@ -14,40 +14,35 @@ D-1 收盘 / D 日 11:30 早盘   →  因子可用
 
 ## 标签定义
 
-买入时点两者相同；差别只在卖出。
-
-价格全部来自 5 分钟 K，用 bar **open** 当代理：
-
-| 策略时点 | 数据代理 |
-| --- | --- |
-| 13:00 买 / 卖 | 当天 `13:05` 那根 5m 的 open（`p_entry`） |
-| 09:30 卖 | 当天早盘第一根 5m 的 open（约 `09:35` bar，记为 `open_day`） |
-
-缺 `13:05` 时，退化为当日 `hhmm >= 13:00` 的第一根。入场价或出场价缺失、非有限、或入场价 ≤ 0 时，`y` 为 NaN（停牌等不可交易）。
-
 ### label_1 — 隔夜（主研究 / 因子库）
 
+买入仍用 5 分钟 K 的 13:05 bar **open** 代理 13:00：
+
 ```text
-买：D 日 13:00
-卖：D+1 日 09:30
+买：D 日 13:00（5m 13:05 open）
+卖：D+1 日 09:30（早盘第一根 5m open）
 y(D) = open(D+1) / p_entry(D) - 1
 ```
 
-持有约半个交易日 + 隔夜。正式名 `ret_1300_buy_d1_open`。
+缺 `13:05` 时退化为当日 `hhmm >= 13:00` 的第一根。入场价或出场价缺失、非有限、或入场价 ≤ 0 时，`y` 为 NaN。正式名 `ret_1300_buy_d1_open`。
 
 因子库验证、AlphaGen / GP、`factor_filter` 都读 `label_1.fea`。
 
-### label_2 — 持有一整日
+### label_2 — 持有一整日（含退市）
+
+公式与旧 `label_2` 相同，差别只在股票池：用当前 5m 全市场（含已退市），不再沿用旧矩形。
 
 ```text
-买：D 日 13:00
-卖：D+1 日 13:00
+买：D 日 13:00（5m 13:05 open）
+卖：D+1 日 13:00（5m 13:05 open）
 y(D) = p_entry(D+1) / p_entry(D) - 1
 ```
 
-持有一个完整交易日。正式名 `ret_1300_buy_d1_1300`。
+5m 没有 `13:00` 这根 K，13:00 价就是 `13:05` 那根的 open。缺 `13:05` 时退化为 `hhmm >= 13:00` 第一根。买卖价默认再乘各自日期的 `adj_factor_bwd_acc`。入场或出场缺失 / ≤ 0 → `y` 为 NaN。
 
-`mresearch/run.py`、`mresearch/backtest.py` 默认读 `label_2.fea`。
+股票池 = **当日 5m ∪ 次日 5m**。正式名 `ret_1300_buy_d1_1300`。
+
+`mresearch/run.py`、`mresearch/backtest.py` 默认读合并后的 `label_2.fea`。日文件由 `compute_label_2.py` 写到 `label/label_2/`。
 
 ### 对照
 
@@ -56,13 +51,13 @@ y(D) = p_entry(D+1) / p_entry(D) - 1
 | 买 | D 13:05 open | 同左 |
 | 卖 | D+1 早盘 open | D+1 13:05 open |
 | 公式 | `open(D+1) / p_entry(D) - 1` | `p_entry(D+1) / p_entry(D) - 1` |
+| 股票池 | 5m 面板 | 当日∪次日 5m（含退市） |
 | 日文件 | `label_1/{YYYYMMDD}.fea` | `label_2/{YYYYMMDD}.fea` |
 | 长表 | `label_1.fea` | `label_2.fea` |
 | 规格 | `meta/label_spec.json` | `meta/label_2_spec.json` |
+| 脚本 | `compute_label.py` | `compute_label_2.py` |
 
 两套标签**不要混用**：用 A 的 y 训练、用 B 的窗口回测，结论无效。
-
-当前落盘（`bs5m_v2`，见各自 spec）：执行日 `20210105`–`20251230`，约 1210 日 × 2882 只，有效 y 约 92%。复权跟批次：`baostock foreAdjustFactor`，锚点 `2021-01-01`。收益是价格比，锚点主要影响水平、对 y 影响很小。
 
 ---
 
@@ -71,13 +66,16 @@ y(D) = p_entry(D+1) / p_entry(D) - 1
 ```text
 label/
 ├── README.md                 # 本说明
-├── compute_label.py          # 从 5m 算 y，按日写 fea
+├── compute_label.py          # label_1：从 5m 算 y，按日写 fea
+├── compute_label_2.py        # label_2：D/D+1 5m 13:00 open，含退市
+├── compute_tradable_mask.py  # 早盘末买一/卖一挂单金额，按日写 fea
 ├── merge_label_feature.py    # 按日 fea → 一张长表
 ├── label_1/                  # 按日：{YYYYMMDD}.fea，列 code, y
 ├── label_2/
+├── tradable_mask/            # 按日：{YYYYMMDD}.fea，列 code, can_buy, can_sell（金额，元）
 ├── label_1.fea               # 长表 date, code, y（模型/筛选主输入）
 ├── label_2.fea
-├── tradable_mask.fea         # 回测可买集合（backtest.py 生成）
+├── tradable_mask.fea         # 长表 date, code, can_buy, can_sell（卖一/买一金额，元）
 ├── tradable_mask_meta.json
 └── meta/
     ├── label_spec.json       # label_1 定义 + 最近一次全量统计
@@ -93,24 +91,67 @@ label/
 
 ### `compute_label.py`
 
-算 `label_1` 或 `label_2`。复权方式、区间来自 `--batch` 对应的 `field_defs.py`（须与 daily 字段批次一致）。价格源：优先 `data/BS_5m/*.parquet`；没有则用 `data/raw_data/5m/fea/sz_daily_*.fea` + 已缓存的 `adjust_factors`。
+算 `label_1`。复权方式、区间来自 `--batch` 对应的 `field_defs.py`（须与 daily 字段批次一致）。价格源：优先 `data/BS_5m/*.parquet`；没有则用 `data/raw_data/5m/fea/sz_daily_*.fea` + 已缓存的 `adjust_factors`。
 
-写出 `label/{name}/{YYYYMMDD}.fea`（列 `code, y`），并刷新对应 spec。`label_2` 写 `label_2/` 和 `meta/label_2_spec.json`，**不会覆盖** `label_spec.json`。
+写出 `label/label_1/{YYYYMMDD}.fea`（列 `code, y`），并刷新 `meta/label_spec.json`。**不会覆盖** `label_2`。`python3 compute_label.py --name label_2` 会退出并指向 `compute_label_2.py`。
 
 ```bash
 cd /home/wzw/Quant
 
-# label_1（默认）
 python3 label/compute_label.py --batch bs5m_v2
-
-# label_2
-python3 label/compute_label.py --batch bs5m_v2 --name label_2
-
-# 只重算某信号年
 python3 label/compute_label.py --batch bs5m_v2 --name label_1 --year 2025
 ```
 
 `--source auto|parquet|5m_fea`；`--skip-adjust` 跳过复权。
+
+### `compute_label_2.py`
+
+按执行日写 `label_2/`。买、卖都是 5m `13:05` open（代理 13:00）。池子是当日与次日 5m 的并集（含退市）。默认 `raw * adj_factor_bwd_acc`。
+
+```bash
+python3 /home/wzw/Quant/label/compute_label_2.py --smoke
+
+python3 /home/wzw/Quant/label/compute_label_2.py --date 20240102
+
+python3 /home/wzw/Quant/label/compute_label_2.py \
+  --start 2021-01-04 --end 2026-09-10 --workers 2
+
+# 全量后再拼长表（会覆盖 label_2.fea）
+python3 /home/wzw/Quant/label/compute_label_2.py \
+  --start 2021-01-04 --end 2026-09-10 --merge
+```
+
+`--skip-existing` 跳过已有日文件；`--skip-adjust` 用未复权价。测试：`python3 -m pytest tests/test_label_2.py`
+
+### `compute_tradable_mask.py`
+
+执行日 D 的早盘最后一张 tick（本地时 ≤ 11:30:00，含 11:30 快照）：
+
+| 列 | 含义 |
+| --- | --- |
+| `can_buy` | 卖一挂单金额 `a1 * a1_v`，无滑点可买上限（元，不是布尔） |
+| `can_sell` | 买一挂单金额 `b1 * b1_v`，无滑点可卖上限（元，不是布尔） |
+
+无挂单（价/量缺失或 ≤ 0）记 0。优先 `sz_daily_*`，没有则用 `sz_morning_*`。单日文件列 `code, can_buy, can_sell`，日期在文件名。
+
+与长表 `tradable_mask.fea` 同名同义：都是一档挂单金额，不是旧版布尔 `can_buy`。
+
+拼长表（会覆盖 `tradable_mask.fea`；旧布尔 v3 在 `label/_stash/tradable_mask_bool_20240102_20260831.fea`）：
+
+```bash
+python3 /home/wzw/Quant/label/compute_tradable_mask.py --merge
+```
+
+规格写 `meta/tradable_mask_book_spec.json`。
+
+```bash
+python3 /home/wzw/Quant/label/compute_tradable_mask.py --date 20240102
+
+python3 /home/wzw/Quant/label/compute_tradable_mask.py \
+  --start 2024-01-01 --end 2025-12-31 --skip-existing
+```
+
+测试：`python3 -m pytest tests/test_compute_tradable_mask.py`
 
 ### `merge_label_feature.py`
 
@@ -137,7 +178,7 @@ python3 label/merge_label_feature.py \
 
 ### `meta/label_spec.json`、`meta/label_2_spec.json`
 
-公式、买卖时点、所用批次、区间、股票数、有效率。每次 `compute_label.py` 全量跑完会重写。
+公式、买卖时点、区间、股票数、有效率。`label_spec.json` 由 `compute_label.py` 刷新；`label_2_spec.json` 由 `compute_label_2.py` 刷新。
 
 ### `meta/trade_calendar.json`
 
@@ -145,29 +186,21 @@ python3 label/merge_label_feature.py \
 
 ### `tradable_mask.fea`、`tradable_mask_meta.json`
 
-回测用的可买集合，由 `mresearch/backtest.py` 生成，不是 `compute_label.py` 产物。长表列：
+由日频 `tradable_mask/{YYYYMMDD}.fea` 拼成的长表，列：
 
 ```text
-date, code, can_buy, has_label, not_limit_up, not_st, empty_ask
+date, code, can_buy, can_sell
 ```
 
-`can_buy = has_label & not_limit_up & not_st`。当前 **v3**：
+`can_buy` / `can_sell` 是早盘末卖一 / 买一挂单金额（元）。旧布尔 v3（`has_label, not_limit_up, empty_ask`）已挪到 `label/_stash/tradable_mask_bool_20240102_20260831.fea`。`mresearch` / `OOS` / `trade` 若仍按布尔 `can_buy` 过滤，需要改读金额或改回 stash。
 
-| 列 | 规则 |
-| --- | --- |
-| `has_label` | 构建 mask 时所用 label 的 y 为有限值（缺 D 日买价或次日卖价 ≈ 停牌/不可交易） |
-| `not_limit_up` | 不是「价格涨停 ∪ 早盘空卖盘」 |
-| 价格涨停 | D 日 13:05 **未复权**开盘 ≥ 主板 10% / 创业板 20% 涨停价 |
-| 空卖盘 | 早盘最后一张 tick（`created_at` 本地时 ≤ 11:30:00）五档卖价、卖量全为 0；**缺 tick 不当成涨停** |
-| `not_st` | 占位 True；ST 5% 封板由空卖盘覆盖，无独立 ST 名单 |
-
-强制重算 mask：删掉上述两个文件后再跑 `backtest.py`，或使用其 `--rebuild-mask`。
+当前覆盖 20240102–20260831。重拼：`python3 label/compute_tradable_mask.py --merge`。
 
 ---
 
 ## 时序（防泄漏）
 
-执行日 `D` 的 y 是 **D 日 13:00 之后** 才实现的收益。配因子时：
+执行日 `D` 的 y：`label_1` 在 D+1 开盘后才实现；`label_2` 在 **D+1 日 13:00** 才实现。配因子时：
 
 - `daily` 因子：只用 `D-1` 全日数据（15:00 截止），入库时已把源日移到执行日 `D`
 - `morning` 因子：只用 `D` 日早盘到 11:30
@@ -179,5 +212,7 @@ date, code, can_buy, has_label, not_limit_up, not_st, empty_ask
 ## 测试
 
 ```bash
-python3 -m pytest tests/test_label_2.py tests/test_limit_up.py
+python3 -m pytest tests/test_label_2.py tests/test_limit_up.py tests/test_compute_tradable_mask.py
+
+python3 /home/wzw/Quant/label/compute_label_2.py --smoke
 ```

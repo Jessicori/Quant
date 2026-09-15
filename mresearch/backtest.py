@@ -23,14 +23,12 @@
   20万  → 等权买入打分前 10
   100万 → 等权买入打分前 50
 
-约束 (建议单独落盘，可复用):
-  label/tradable_mask.fea
-    列: date, code, can_buy, has_label, not_limit_up, not_st, empty_ask
-  - 停牌/不可交易: 当前默认 label_2.y 缺失（无执行日 13:05 买价或次日 13:05 卖价）
-  - 涨停买不进 = 下列并集（缺 tick 不当成涨停）:
-    1) 13:05 未复权开盘价达到主板 10% / 创业板 20% 涨停价
-    2) 早盘最后一张 tick（created_at ≤ 11:30:00）五档卖价、卖量全为 0
-  - ST: 无独立名单；封板（含 ST 5%）由空卖盘覆盖；not_st 仍占位 True
+约束:
+  label/tradable_mask.fea  （v4 金额表，由 compute_tradable_mask.py 维护）
+    列: date, code, can_buy, can_sell
+    can_buy / can_sell = 早盘末卖一/买一挂单金额（元）；不可买/卖为 0
+  本回测零滑点、零手续费、可买等权；只过滤 can_buy=0，不截断名义金额。
+  无 y 的票仍由 label 缺失剔除。禁止 --rebuild-mask（会按旧布尔逻辑覆盖金额表）。
 """
 from __future__ import annotations
 
@@ -80,7 +78,8 @@ ENTRY_HHMM = "13:05"
 MORNING_LAST = "11:30:00"
 ASK_PX_COLS = tuple(f"a{i}" for i in range(1, 6))
 ASK_VOL_COLS = tuple(f"a{i}_v" for i in range(1, 6))
-MASK_RULE_VERSION = 3
+MASK_RULE_VERSION = 3  # 旧布尔 builder；现行长表为金额 v4
+MASK_BOOK_VERSION = 4
 HEATMAP_NBINS = 20
 HEATMAP_MIN_STOCKS = 100
 
@@ -245,14 +244,57 @@ def load_label_panel(
     return panel
 
 
-def _mask_version_ok() -> bool:
-    if not MASK_PATH.exists() or not MASK_META_PATH.exists():
-        return False
+def _read_mask_meta() -> dict:
+    if not MASK_META_PATH.exists():
+        return {}
     try:
-        meta = json.loads(MASK_META_PATH.read_text(encoding="utf-8"))
+        return json.loads(MASK_META_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return False
-    return int(meta.get("version", 0)) == MASK_RULE_VERSION
+        return {}
+
+
+def _mask_meta_version() -> int:
+    try:
+        return int(_read_mask_meta().get("version", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _is_book_amount_mask(mask: pd.DataFrame) -> bool:
+    """v4：can_buy 为挂单金额，无旧布尔列。"""
+    return "can_buy" in mask.columns and "not_limit_up" not in mask.columns
+
+
+def can_buy_eligible(s: pd.Series) -> pd.Series:
+    """can_buy=0 / False / NA → 不可买；金额>0 或 True → 可买。"""
+    if pd.api.types.is_bool_dtype(s) or str(getattr(s.dtype, "name", "")) == "boolean":
+        return s.fillna(False).astype(bool)
+    num = pd.to_numeric(s, errors="coerce")
+    if int(num.notna().sum()) > 0:
+        return (num.fillna(0.0) > 0).astype(bool)
+    return s.fillna(False).astype(bool)
+
+
+def _load_mask_long() -> pd.DataFrame:
+    print(f"[load] tradable_mask={MASK_PATH}")
+    mask = read_fea(MASK_PATH)
+    mask["date"] = mask["date"].map(_day_str)
+    mask["code"] = mask["code"].astype(str)
+    if _is_book_amount_mask(mask):
+        buy = pd.to_numeric(mask["can_buy"], errors="coerce")
+        print(
+            f"[load] can_buy=ask1 amount (yuan); "
+            f"buy>0={float((buy.fillna(0.0) > 0).mean()):.2%} "
+            f"(skip can_buy=0; no notional cap / fee / slippage)"
+        )
+    return mask
+
+
+def _refuse_rebuild_amount_mask() -> None:
+    raise RuntimeError(
+        "label/tradable_mask.fea 已是金额 v4，禁止 --rebuild-mask "
+        "（旧布尔 builder 会覆盖长表）。请用 label/compute_tradable_mask.py 重算。"
+    )
 
 
 def _read_1d_close(path: Path) -> pd.Series:
@@ -341,16 +383,18 @@ def build_tradable_mask(
     force: bool = False,
 ) -> pd.DataFrame:
     """
-    生成/加载 label/tradable_mask.fea（长表）。
-    can_buy = has_label & not_limit_up & not_st
-    涨停 = 13:05 开盘达到 10%/20% 涨停价，或早盘末 tick 五档卖盘全 0。
+    加载 label/tradable_mask.fea。
+    现行 v4：can_buy 为卖一金额（元），0=不可买；由 compute_tradable_mask.py 维护。
+    仅当文件不存在时才走旧布尔 v3 builder；force 对金额表直接拒绝。
     """
-    if MASK_PATH.exists() and not force and _mask_version_ok():
-        print(f"[load] tradable_mask={MASK_PATH}")
-        mask = read_fea(MASK_PATH)
-        mask["date"] = mask["date"].map(_day_str)
-        mask["code"] = mask["code"].astype(str)
-        return mask
+    if MASK_PATH.exists() and not force:
+        return _load_mask_long()
+    if force and MASK_PATH.exists():
+        if _mask_meta_version() >= MASK_BOOK_VERSION:
+            _refuse_rebuild_amount_mask()
+        existing = read_fea(MASK_PATH)
+        if _is_book_amount_mask(existing):
+            _refuse_rebuild_amount_mask()
 
     print(f"[build] tradable_mask → {MASK_PATH}")
     dates = label_panel.index.astype(str).tolist()
@@ -447,7 +491,9 @@ def build_tradable_mask(
 
 
 def overlay_has_label(mask: pd.DataFrame, label_panel: pd.DataFrame) -> pd.DataFrame:
-    """Reuse limit-up / empty-ask columns; has_label and can_buy follow current y."""
+    """旧布尔表：按当前 y 重算 has_label/can_buy。金额 v4 原样返回。"""
+    if _is_book_amount_mask(mask):
+        return mask
     y = (
         label_panel.stack(future_stack=True)
         .rename("y")
@@ -465,11 +511,9 @@ def overlay_has_label(mask: pd.DataFrame, label_panel: pd.DataFrame) -> pd.DataF
 
 
 def mask_to_panel(mask: pd.DataFrame) -> pd.DataFrame:
-    return (
-        mask.pivot(index="date", columns="code", values="can_buy")
-        .sort_index()
-        .astype("boolean")
-    )
+    tmp = mask[["date", "code"]].copy()
+    tmp["can_buy"] = can_buy_eligible(mask["can_buy"])
+    return tmp.pivot(index="date", columns="code", values="can_buy").sort_index().astype(bool)
 
 
 def top_n_for_capital(capital: float, max_weight: float = MAX_WEIGHT) -> int:
@@ -502,8 +546,8 @@ def backtest_one(
             [sc.rename("score"), y.rename("ret"), elig.rename("can_buy")],
             axis=1,
         ).dropna(subset=["score", "ret"])
-        # nullable boolean / reindex 空洞 → NA，按不可买
-        df = df[df["can_buy"].fillna(False).astype(bool)]
+        # can_buy=0 / False / NA → 不可买（金额表与旧布尔表同一过滤）
+        df = df[can_buy_eligible(df["can_buy"])]
         if df.empty:
             continue
         pick = df.sort_values("score", ascending=False).head(n_hold)
@@ -850,8 +894,8 @@ def run(
         "nav_plots": [f"nav_{t}.png" for t in CAPITAL_SPECS] + ["nav_all.png"],
         "heatmap_plots": ["heatmap.png"],
         "note_st": (
-            "limit-up = 10%/20% price OR last morning tick empty ask; "
-            "ST 5% seal covered by empty ask; not_st still placeholder True"
+            "tradable_mask v4: can_buy is ask1 notional (yuan); "
+            "skip can_buy=0; equal-weight, zero slippage/fee; no notional cap"
         ),
     }
     (out_dir / "meta.json").write_text(
@@ -872,7 +916,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--rebuild-mask",
         action="store_true",
-        help="rebuild label/tradable_mask.fea",
+        help="已废弃：金额 v4 禁止从此处重建（会覆盖长表）",
     )
     return p.parse_args()
 

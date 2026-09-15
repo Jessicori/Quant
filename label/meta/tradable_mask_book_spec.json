@@ -1,0 +1,23 @@
+{
+  "name": "tradable_mask_book",
+  "execution_day": "D",
+  "snapshot": "last tick with local clock <= 11:30:00",
+  "can_buy": "a1 * a1_v yuan (ask1 notional, max buy without walking the book)",
+  "can_sell": "b1 * b1_v yuan (bid1 notional, max sell without walking the book)",
+  "missing_book": "0",
+  "tick_dir": "/home/wzw/Quant/data/raw_data/tick/fea",
+  "out_dir": "/home/wzw/Quant/label/tradable_mask",
+  "n_files": 645,
+  "n_ok": 644,
+  "n_skip": 1,
+  "n_missing_tick": 0,
+  "request_dates": [
+    "20240102",
+    "20260831"
+  ],
+  "file_range": [
+    "20240102",
+    "20260831"
+  ],
+  "note": "daily files; --merge writes label/tradable_mask.fea (date, code, can_buy, can_sell yuan); boolean v3 in label/_stash/"
+}

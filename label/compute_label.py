@@ -8,7 +8,7 @@ Compute forward return labels.
 
 Variants:
   label_1  sell D+1 @ 09:30  -> y(D) = open(D+1) / p_entry(D) - 1
-  label_2  sell D+1 @ 13:00  -> y(D) = p_entry(D+1) / p_entry(D) - 1
+  label_2  已改走 label/compute_label_2.py（公式同旧：D/D+1 13:00 open，池含退市）
 
 Label fea 与字段批次解耦。默认仍写 label/label_1/（field_defs.LABEL_DIR）。
 label_2 写到 label/label_2/，规格写入 meta/label_2_spec.json（不覆盖 label_spec.json）。
@@ -18,7 +18,8 @@ label_2 写到 label/label_2/，规格写入 meta/label_2_spec.json（不覆盖 
 
 Usage:
   python3 compute_label.py --batch bs5m_v2
-  python3 compute_label.py --batch bs5m_v2 --name label_2
+  python3 compute_label_2.py --smoke
+  python3 compute_label_2.py --start 2021-01-04 --end 2026-09-10
   cd data/fields/bs5m_v2/scripts && python3 ../../../../label/compute_label.py
 """
 from __future__ import annotations
@@ -429,6 +430,10 @@ def main(
 ) -> None:
     if name not in VALID_NAMES:
         raise SystemExit(f"--name must be one of {VALID_NAMES}")
+    if name == "label_2":
+        raise SystemExit(
+            "label_2 请运行 label/compute_label_2.py（D/D+1 5m 13:00 open，含退市）"
+        )
     if source not in ("auto", "parquet", "5m_fea"):
         raise SystemExit("--source must be auto|parquet|5m_fea")
 

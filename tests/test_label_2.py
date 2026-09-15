@@ -1,3 +1,4 @@
+"""label_2: D 13:00 买入、D+1 13:00 卖出；池子含退市票。"""
 from __future__ import annotations
 
 import sys
@@ -7,94 +8,135 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 
 QUANT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(QUANT_ROOT / "label"))
 import compute_label  # noqa: E402
+import compute_label_2 as cl2  # noqa: E402
+
+TZ = ZoneInfo("Asia/Shanghai")
 
 
-def _panel() -> pd.DataFrame:
-    dates = ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]
-    rows = []
-    for i, date in enumerate(dates):
-        rows.append(
-            {
-                "date": date,
-                "code": "sz.000001",
-                "open_day": 9.0 + i,
-                "p_entry": 10.0 + i,
-            }
-        )
-        rows.append(
-            {
-                "date": date,
-                "code": "sz.000002",
-                "open_day": 19.0 + i,
-                "p_entry": 20.0 + i,
-            }
-        )
-    return pd.DataFrame(rows)
+def _ts(day: str, clock: str) -> datetime:
+    y, m, d = int(day[:4]), int(day[4:6]), int(day[6:])
+    h, mi, s = (int(x) for x in clock.split(":"))
+    return datetime(y, m, d, h, mi, s, tzinfo=TZ)
 
 
-def test_label_2_uses_next_day_1305_not_open():
-    calendar = ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]
-    panel = _panel()
-    y1 = compute_label.build_labels(panel, calendar, variant="label_1")
-    y2 = compute_label.build_labels(panel, calendar, variant="label_2")
-
-    assert set(y1["date"]) == {"2024-01-03", "2024-01-04"}
-    assert set(y2["date"]) == {"2024-01-03", "2024-01-04"}
-
-    row1 = y1[(y1["date"] == "2024-01-03") & (y1["code"] == "sz.000001")].iloc[0]
-    row2 = y2[(y2["date"] == "2024-01-03") & (y2["code"] == "sz.000001")].iloc[0]
-    # label_1: open(01-04) / p_entry(01-03) - 1 = 11 / 11 - 1
-    assert abs(row1["y"] - (11.0 / 11.0 - 1.0)) < 1e-12
-    # label_2: p_entry(01-04) / p_entry(01-03) - 1 = 12 / 11 - 1
-    assert abs(row2["y"] - (12.0 / 11.0 - 1.0)) < 1e-12
-    assert row1["y"] != row2["y"]
+def _table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pandas(pd.DataFrame(rows), preserve_index=False)
 
 
-def test_label_2_nan_when_exit_price_missing():
-    panel = _panel()
-    panel.loc[(panel["date"] == "2024-01-04") & (panel["code"] == "sz.000002"), "p_entry"] = np.nan
-    y2 = compute_label.build_labels(
-        panel, ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"], variant="label_2"
-    )
-    hit = y2[(y2["date"] == "2024-01-03") & (y2["code"] == "sz.000002")].iloc[0]
-    assert not np.isfinite(hit["y"])
+def _write_fea(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table = _table(rows)
+    with pa.OSFile(str(path), "wb") as sink:
+        with pa.ipc.new_file(sink, table.schema) as writer:
+            writer.write_table(table)
 
 
-def test_extract_5m_day_uses_1305_open():
-    tz = ZoneInfo("Asia/Shanghai")
-    rows = []
-    for clock, px in [("09:35", 9.1), ("11:30", 9.2), ("13:05", 9.3), ("15:00", 9.4)]:
-        hour, minute = map(int, clock.split(":"))
-        rows.append(
+def test_extract_5m_uses_1305_open_as_1300() -> None:
+    rows = [
+        {"symbol": "SZSE.000001", "open": 9.1, "created_at": _ts("20240102", "09:35:00")},
+        {"symbol": "SZSE.000001", "open": 9.2, "created_at": _ts("20240102", "11:30:00")},
+        {"symbol": "SZSE.000001", "open": 9.3, "created_at": _ts("20240102", "13:05:00")},
+        {"symbol": "SZSE.000001", "open": 9.4, "created_at": _ts("20240102", "15:00:00")},
+    ]
+    out = cl2.extract_1300_open_from_5m_day(pd.DataFrame(rows))
+    assert abs(float(out.loc["sz.000001"]) - 9.3) < 1e-12
+
+
+def test_build_y_union_and_nan() -> None:
+    p_buy = pd.Series({"sz.000001": 10.0, "sz.000005": 1.0, "sz.000023": np.nan})
+    p_sell = pd.Series({"sz.000001": 11.0, "sz.000413": 2.0})
+    y = cl2.build_y(p_buy, p_sell).set_index("code")["y"]
+    assert abs(float(y.loc["sz.000001"]) - 0.1) < 1e-12
+    assert not np.isfinite(y.loc["sz.000005"])
+    assert not np.isfinite(y.loc["sz.000023"])
+    assert not np.isfinite(y.loc["sz.000413"])
+    assert set(y.index) == {"sz.000001", "sz.000005", "sz.000023", "sz.000413"}
+
+
+def test_apply_adj_uses_day_factor() -> None:
+    px = pd.Series({"sz.000001": 10.0, "sz.000002": 8.0})
+    adj = pd.Series({"sz.000001": 2.0})
+    out = cl2.apply_adj(px, adj)
+    assert abs(float(out.loc["sz.000001"]) - 20.0) < 1e-12
+    assert abs(float(out.loc["sz.000002"]) - 8.0) < 1e-12
+
+
+def test_process_date_includes_delisted(tmp_path: Path) -> None:
+    five_dir = tmp_path / "5m"
+    adj_dir = tmp_path / "adj"
+    out_dir = tmp_path / "out"
+    _write_fea(
+        five_dir / "sz_daily_20240102.fea",
+        [
             {
                 "symbol": "SZSE.000001",
-                "open": px,
-                "created_at": datetime(2024, 1, 2, hour, minute, tzinfo=tz),
-            }
-        )
-    out = compute_label.extract_label_prices_from_5m_day(pd.DataFrame(rows), "2024-01-02")
-    assert len(out) == 1
-    assert out.iloc[0]["code"] == "sz.000001"
-    assert out.iloc[0]["open_day"] == 9.1
-    assert out.iloc[0]["p_entry"] == 9.3
+                "open": 10.0,
+                "created_at": _ts("20240102", "13:05:00"),
+            },
+            {
+                "symbol": "SZSE.000005",
+                "open": 1.0,
+                "created_at": _ts("20240102", "13:05:00"),
+            },
+        ],
+    )
+    _write_fea(
+        five_dir / "sz_daily_20240103.fea",
+        [
+            {
+                "symbol": "SZSE.000001",
+                "open": 11.0,
+                "created_at": _ts("20240103", "13:05:00"),
+            },
+            {
+                "symbol": "SZSE.000005",
+                "open": 1.2,
+                "created_at": _ts("20240103", "13:05:00"),
+            },
+            {
+                "symbol": "SZSE.000023",
+                "open": 3.0,
+                "created_at": _ts("20240103", "13:05:00"),
+            },
+        ],
+    )
+    info = cl2.process_date(
+        "20240102",
+        "20240103",
+        five_m_dir=five_dir,
+        adj_dir=adj_dir,
+        out_dir=out_dir,
+        skip_adjust=True,
+    )
+    assert info["status"] == "ok"
+    got = pa.ipc.open_file(pa.memory_map(str(out_dir / "20240102.fea"), "r")).read_all().to_pandas()
+    assert list(got.columns) == ["code", "y"]
+    got = got.set_index("code")["y"]
+    assert abs(float(got.loc["sz.000001"]) - 0.1) < 1e-12
+    assert abs(float(got.loc["sz.000005"]) - 0.2) < 1e-12
+    assert "sz.000023" in got.index
+    assert not np.isfinite(got.loc["sz.000023"])
+    skip = cl2.process_date(
+        "20240102",
+        "20240103",
+        five_m_dir=five_dir,
+        adj_dir=adj_dir,
+        out_dir=out_dir,
+        skip_existing=True,
+        skip_adjust=True,
+    )
+    assert skip["status"] == "skip"
 
 
-def test_resolve_io_does_not_clobber_label_1_spec():
+def test_resolve_io_does_not_clobber_label_1_spec() -> None:
     out_dir, spec = compute_label._resolve_io("label_2", "/home/wzw/Quant/label/label_1")
     assert out_dir == QUANT_ROOT / "label" / "label_2"
     assert spec.name == "label_2_spec.json"
     out1, spec1 = compute_label._resolve_io("label_1", "/home/wzw/Quant/label/label_1")
     assert spec1.name == "label_spec.json"
     assert out1 == Path("/home/wzw/Quant/label/label_1")
-
-
-if __name__ == "__main__":
-    test_label_2_uses_next_day_1305_not_open()
-    test_label_2_nan_when_exit_price_missing()
-    test_extract_5m_day_uses_1305_open()
-    test_resolve_io_does_not_clobber_label_1_spec()
-    print("ok")
