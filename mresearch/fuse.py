@@ -1,10 +1,14 @@
 """
-两个已训模型的打分做截面 z-score 后等权融合。
+已训模型打分做截面 z-score 后等权融合（2 路及以上）。
 
 用法:
   /home/wzw/Quant/fresearch/alphagen/.venv/bin/python \\
     /home/wzw/Quant/mresearch/fuse.py \\
     --models ResNet_314 XGB_314 --name ResXGB_314
+
+  /home/wzw/Quant/fresearch/alphagen/.venv/bin/python \\
+    /home/wzw/Quant/mresearch/fuse.py \\
+    --models ResNet_314 XGB_314 MLP_39_label3 --name ResXGBMLP_314
 
 输入:
   mresearch/model/{base}/{base}.pkl   # 预测打分 (date × code)
@@ -14,9 +18,9 @@
   mresearch/model/{name}/fuse_meta.json
 
 规则（与现有 ResXGB_240 一致）:
-  每个交易日对两套分数分别做截面 z-score（skipna，std ddof=1），再 0.5/0.5。
+  每个交易日对各套分数分别做截面 z-score（skipna，std ddof=1），再 1/N 等权。
   任一侧为 NaN 则融合为 NaN。标准差为 0 的截面，有值处置 0。
-  日期取两套交集；股票取并集。
+  日期取各套交集；股票取并集（列序：第一套，再按后续套补缺）。
 """
 from __future__ import annotations
 
@@ -87,17 +91,28 @@ def zscore_cross_section(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def fuse_scores(score_a: pd.DataFrame, score_b: pd.DataFrame) -> pd.DataFrame:
-    dates = score_a.index.intersection(score_b.index)
+def fuse_scores(*panels: pd.DataFrame) -> pd.DataFrame:
+    if len(panels) < 2:
+        raise ValueError("need at least two score panels")
+    dates = panels[0].index
+    for p in panels[1:]:
+        dates = dates.intersection(p.index)
     if dates.empty:
-        raise ValueError("two score panels have no overlapping dates")
+        raise ValueError("score panels have no overlapping dates")
     dates = dates.sort_values()
-    extra = [c for c in score_b.columns if c not in score_a.columns]
-    codes = list(score_a.columns) + extra
-    a = score_a.reindex(index=dates, columns=codes)
-    b = score_b.reindex(index=dates, columns=codes)
-    fused = (zscore_cross_section(a) + zscore_cross_section(b)) * 0.5
-    return fused
+    codes = list(panels[0].columns)
+    seen = set(codes)
+    for p in panels[1:]:
+        for c in p.columns:
+            if c not in seen:
+                codes.append(c)
+                seen.add(c)
+    aligned = [p.reindex(index=dates, columns=codes) for p in panels]
+    zs = [zscore_cross_section(p) for p in aligned]
+    stacked = zs[0]
+    for z in zs[1:]:
+        stacked = stacked + z
+    return stacked / float(len(zs))
 
 
 def run(
@@ -105,11 +120,13 @@ def run(
     model_b: str,
     name: str,
     *,
+    extra: Sequence[str] = (),
     force: bool = False,
 ) -> Path:
-    if model_a == model_b:
-        raise ValueError("two base models must be different")
-    if name in {model_a, model_b}:
+    models = [model_a, model_b, *extra]
+    if len(set(models)) != len(models):
+        raise ValueError(f"base models must be unique, got {models}")
+    if name in set(models):
         raise ValueError(f"--name {name!r} collides with a base model; pick a new name")
 
     out_dir = MODEL_ROOT / name
@@ -117,23 +134,27 @@ def run(
     if out_path.exists() and not force:
         raise FileExistsError(f"{out_path} already exists; pass --force to overwrite")
 
-    scores_a, path_a = load_scores(model_a)
-    scores_b, path_b = load_scores(model_b)
-    print(f"[load] {model_a}: {path_a}  {scores_a.shape}")
-    print(f"[load] {model_b}: {path_b}  {scores_b.shape}")
+    loaded = [load_scores(m) for m in models]
+    for m, (scores, path) in zip(models, loaded):
+        print(f"[load] {m}: {path}  {scores.shape}")
 
-    fused = fuse_scores(scores_a, scores_b)
+    fused = fuse_scores(*(scores for scores, _ in loaded))
     out_dir.mkdir(parents=True, exist_ok=True)
     fused.to_pickle(out_path)
 
+    n = len(models)
+    w = 1.0 / n
     n_nan = int(fused.isna().sum().sum())
     n_cells = int(fused.size)
     meta = {
         "model": name,
-        "parents": [model_a, model_b],
-        "parent_paths": [str(path_a), str(path_b)],
-        "method": "daily cross-section z-score (pandas std ddof=1), equal weight 0.5/0.5",
-        "nan_policy": "preserve; fused is NaN if either side is NaN",
+        "parents": models,
+        "parent_paths": [str(path) for _, path in loaded],
+        "method": (
+            "daily cross-section z-score (pandas std ddof=1), "
+            f"equal weight {w:g} × {n}"
+        ),
+        "nan_policy": "preserve; fused is NaN if any parent is NaN",
         "n_days": int(fused.shape[0]),
         "n_codes": int(fused.shape[1]),
         "date_start": str(fused.index.min()),
@@ -153,13 +174,15 @@ def run(
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Equal-weight fuse two model score panels")
+    p = argparse.ArgumentParser(
+        description="Equal-weight fuse two or more model score panels"
+    )
     p.add_argument(
         "--models",
-        nargs=2,
-        metavar=("MODEL_A", "MODEL_B"),
+        nargs="+",
+        metavar="MODEL",
         required=True,
-        help="two base model names under mresearch/model/",
+        help="base model names under mresearch/model/ (at least two)",
     )
     p.add_argument(
         "--name",
@@ -176,7 +199,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
-    run(args.models[0], args.models[1], args.name, force=args.force)
+    if len(args.models) < 2:
+        raise SystemExit("--models needs at least two names")
+    run(
+        args.models[0],
+        args.models[1],
+        args.name,
+        extra=args.models[2:],
+        force=args.force,
+    )
 
 
 if __name__ == "__main__":

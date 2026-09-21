@@ -55,7 +55,7 @@ def resolve_batch_scripts(batch: str | None) -> Path:
 
 ENTRY_HHMM = 1305
 FIVE_M_FEA_DIR = QUANT_ROOT / "data" / "raw_data" / "5m" / "fea"
-VALID_NAMES = ("label_1", "label_2")
+VALID_NAMES = ("label_1", "label_2", "label_3")
 LABEL_SPECS = {
     "label_1": {
         "name": "ret_1300_buy_d1_open",
@@ -338,6 +338,8 @@ def build_labels(
 ) -> pd.DataFrame:
     if variant not in VALID_NAMES:
         raise ValueError(f"unknown label variant: {variant}")
+    if variant == "label_3":
+        raise ValueError("label_3 请运行 label/compute_label_3.py")
     cal = list(calendar)
     pivot_open = price_panel.pivot(index="date", columns="code", values="open_day")
     pivot_entry = price_panel.pivot(index="date", columns="code", values="p_entry")
@@ -433,6 +435,10 @@ def main(
     if name == "label_2":
         raise SystemExit(
             "label_2 请运行 label/compute_label_2.py（D/D+1 5m 13:00 open，含退市）"
+        )
+    if name == "label_3":
+        raise SystemExit(
+            "label_3 请运行 label/compute_label_3.py（T/T+21 5m 13:00 价比，停牌顺延）"
         )
     if source not in ("auto", "parquet", "5m_fea"):
         raise SystemExit("--source must be auto|parquet|5m_fea")
@@ -530,7 +536,7 @@ if __name__ == "__main__":
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--year", type=int, default=None, help="only (re)write label fea for this signal year, e.g. 2025")
     parser.add_argument("--skip-adjust", action="store_true")
-    parser.add_argument("--name", type=str, default="label_1", choices=list(VALID_NAMES), help="label_1 or label_2")
+    parser.add_argument("--name", type=str, default="label_1", choices=list(VALID_NAMES), help="label_1; label_2/label_3 have their own scripts")
     parser.add_argument("--source", type=str, default="auto", choices=["auto", "parquet", "5m_fea"])
     args = parser.parse_args()
     main(

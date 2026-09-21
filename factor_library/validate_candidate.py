@@ -82,12 +82,16 @@ def discover_tmp_candidates(tmp_root: str | Path) -> list[Path]:
     return sorted(candidates, key=lambda path: int(path.name))
 
 
-def has_complete_validation(candidate_dir: str | Path) -> bool:
+def has_complete_validation(
+    candidate_dir: str | Path,
+    artifacts_dir: str | Path | None = None,
+) -> bool:
     """Return True when a candidate already has reusable validation artifacts."""
-    directory = Path(candidate_dir)
+    candidate = Path(candidate_dir)
+    directory = Path(artifacts_dir) if artifacts_dir else candidate
     report_path = directory / "validation_report.json"
     values_path = directory / "validation_values.fea"
-    metadata_path = directory / "metadata.json"
+    metadata_path = candidate / "metadata.json"
     if not (report_path.is_file() and values_path.is_file() and metadata_path.is_file()):
         return False
     try:
@@ -150,7 +154,12 @@ def _infix_to_functional(node: ast.AST) -> str:
 def _normalise_formula_for_parser(formula: str) -> str:
     """Map catalog formulas to the AlphaGen parser's functional vocabulary."""
     normalized = str(formula).strip().replace("Rank_cs", "CSRank")
-    normalized = normalized.replace("eps", "0.000000000001")
+    # Only rewrite the numeric constant `eps`, not field names such as f_eps_sq.
+    normalized = re.sub(
+        r"(?<![A-Za-z0-9_])eps(?![A-Za-z0-9_])",
+        "0.000000000001",
+        normalized,
+    )
     normalized = normalized.replace("Mean(ret_1d>0,5)", "Mean(GT(ret_1d,0),5)")
 
     # The catalog uses Max/Min for both elementwise and rolling operations.
@@ -1098,8 +1107,10 @@ def run_validation(
             if direction_sign < 0
             else "none because mean daily IC >= 0"
         ),
-        "monthly_mean_ic": float(monthly["ic"].mean()),
-        "monthly_mean_icir": float(monthly["icir"].mean()),
+        "monthly_mean_ic": float(monthly["ic"].mean()) if len(monthly) else float("nan"),
+        "monthly_mean_icir": float(monthly["icir"].mean()) if len(monthly) else float("nan"),
+        "monthly_mean_rank_ic": float(monthly["rank_ic"].mean()) if len(monthly) else float("nan"),
+        "monthly_mean_rank_icir": float(monthly["rank_icir"].mean()) if len(monthly) else float("nan"),
         "output_files": {
             "values": str(target_dir / "validation_values.fea"),
             "daily_metrics": str(target_dir / "daily_metrics.csv"),
@@ -1180,6 +1191,13 @@ def _print_validation_metrics(result: ValidationResult) -> None:
     )
     print(f"[metrics] mean_monthly_IC={result.report['monthly_mean_ic']:.6f}")
     print(f"[metrics] mean_monthly_ICIR={result.report['monthly_mean_icir']:.6f}")
+    print(f"[metrics] mean_monthly_RankIC={result.report['monthly_mean_rank_ic']:.6f}")
+
+
+def _candidate_artifacts_dir(candidate_dir: Path, output_subdir: str | None) -> Path:
+    if output_subdir:
+        return candidate_dir / output_subdir
+    return candidate_dir
 
 
 def validate_tmp_candidates(
@@ -1192,11 +1210,14 @@ def validate_tmp_candidates(
     max_backtrack_days: int = DEFAULT_MAX_BACKTRACK_DAYS,
     plots: bool = True,
     summary_path: str | Path | None = None,
+    force: bool = False,
+    output_subdir: str | None = None,
 ) -> dict[str, Any]:
     """Validate every tmp/001+ candidate, skipping those already validated.
 
     Per-candidate failures are recorded and do not prevent later candidates
-    from being processed.
+    from being processed. ``output_subdir`` writes reports under each candidate
+    (e.g. ``001/h21``) so one-day label_2 artifacts stay in the candidate root.
     """
     tmp_root = Path(tmp_root).expanduser().resolve()
     candidates = discover_tmp_candidates(tmp_root)
@@ -1207,8 +1228,11 @@ def validate_tmp_candidates(
     for candidate_dir in candidates:
         started = time.perf_counter()
         metadata_path = candidate_dir / "metadata.json"
+        artifacts_dir = _candidate_artifacts_dir(candidate_dir, output_subdir)
         try:
-            if has_complete_validation(candidate_dir):
+            if not force and has_complete_validation(
+                candidate_dir, artifacts_dir=artifacts_dir
+            ):
                 result = {
                     "candidate": candidate_dir.name,
                     "status": "skipped",
@@ -1221,6 +1245,7 @@ def validate_tmp_candidates(
             else:
                 validated = run_validation(
                     metadata_path,
+                    output_dir=artifacts_dir,
                     label_path=label_path,
                     quant_root=quant_root,
                     raw_root=raw_root,
@@ -1237,10 +1262,12 @@ def validate_tmp_candidates(
                     "report": str(validated.output_dir / "validation_report.json"),
                     "monthly_mean_ic": validated.report["monthly_mean_ic"],
                     "monthly_mean_icir": validated.report["monthly_mean_icir"],
+                    "monthly_mean_rank_ic": validated.report["monthly_mean_rank_ic"],
                 }
                 print(
                     f"[done] candidate={candidate_dir.name} "
                     f"IC={validated.report['monthly_mean_ic']:.6f} "
+                    f"RankIC={validated.report['monthly_mean_rank_ic']:.6f} "
                     f"ICIR={validated.report['monthly_mean_icir']:.6f}",
                     flush=True,
                 )
@@ -1299,19 +1326,34 @@ def main() -> int:
         default=None,
         help="batch summary JSON path (default: <tmp-root>/validate_batch_summary.json)",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="re-run even when a complete validation report already exists",
+    )
+    parser.add_argument(
+        "--output-subdir",
+        default=None,
+        help="write reports under <candidate>/<subdir> (e.g. h21) so root artifacts stay",
+    )
     args = parser.parse_args()
     if args.output_dir and not args.metadata:
         parser.error("--output-dir requires --metadata")
+    if args.output_dir and args.output_subdir:
+        parser.error("use either --output-dir or --output-subdir, not both")
     if args.summary_path and args.metadata:
         parser.error("--summary-path cannot be used with --metadata")
 
     raw_root = Path(args.raw_root) if args.raw_root else None
     field_root = Path(args.field_root) if args.field_root else None
     if args.metadata:
+        output_dir = args.output_dir
+        if args.output_subdir:
+            output_dir = str(Path(args.metadata).expanduser().resolve().parent / args.output_subdir)
         try:
             result = run_validation(
                 args.metadata,
-                output_dir=args.output_dir,
+                output_dir=output_dir,
                 label_path=args.label_path,
                 raw_root=raw_root,
                 field_root=field_root,
@@ -1335,6 +1377,8 @@ def main() -> int:
             max_backtrack_days=args.max_backtrack_days,
             plots=not args.no_plots,
             summary_path=args.summary_path,
+            force=args.force,
+            output_subdir=args.output_subdir,
         )
     except Exception as exc:
         print(f"[error] {type(exc).__name__}: {exc}", file=sys.stderr)

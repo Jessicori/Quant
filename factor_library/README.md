@@ -81,6 +81,8 @@ python3 scripts/bs_sz_adj_factor.py \
 不传 `--metadata` 时，脚本扫描 `factor_library/tmp/` 下的数字目录，排除示例
 因子 `000`，并从 `001` 起按编号顺序验证。已有完整 `validation_report.json`
 和 `validation_values.fea` 的候选会跳过；单个候选失败不会中断后续候选。
+换标签复验时用 `--force` 忽略已有报告，`--output-subdir h21` 写到
+`tmp/001/h21/`，根目录的一日 `label_2` 报告保留。报告里有 `monthly_mean_rank_ic`。
 
 ```bash
 # 批量验证 tmp/001+（已有验证结果则跳过）
@@ -92,6 +94,12 @@ python3 -m factor_library.validate_candidate --no-plots
 # 验证单个临时因子
 python3 -m factor_library.validate_candidate \
   --metadata factor_library/tmp/001/metadata.json
+
+# 换 H 日标签复验，产物写到子目录
+python3 -m factor_library.validate_candidate \
+  --label-path /home/wzw/Quant/label/label_2_h21.fea \
+  --force --output-subdir h21 \
+  --summary-path factor_library/tmp/validate_h21_summary.json
 ```
 
 后台执行：

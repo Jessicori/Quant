@@ -3,8 +3,9 @@
 """AmazingData (星耀数智) SZSE Layer-0 financial downloader.
 
 Modes:
-  backfill  full reporting-period window (default 2020-01-01 .. this year)
+  backfill  full reporting-period window (default 2018-01-01 .. this year)
             -> data/raw_data/financial/fea/{table}/{code}.parquet
+            --merge appends into existing parquets (use this to add 2018-2019)
   daily     near-window check + incremental merge; most days write nothing
 
 One parquet per stock per table. Updating 000001.SZ does not rewrite
@@ -19,7 +20,7 @@ data/ad_credentials.txt, or --creds. Single-login account.
 Example:
   /home/wzw/Quant/fresearch/alphagen/.venv/bin/python \\
     scripts/xy_sz_financial.py backfill --symbols 000001.SZ,000333.SZ
-  python3 scripts/xy_sz_financial.py backfill --start 2020-01-01 --skip-existing
+  python3 scripts/xy_sz_financial.py backfill --start 2018-01-01 --end 2019-12-31 --merge
   python3 scripts/xy_sz_financial.py daily --date 2026-09-16
 """
 from __future__ import annotations
@@ -44,7 +45,6 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from xy_sz_1d import (  # noqa: E402
     DEFAULT_AD_LOCAL,
     DEFAULT_CREDS,
-    DEFAULT_START,
     MAX_RETRIES,
     RETRY_BASE_SEC,
     date_int,
@@ -66,6 +66,7 @@ except ImportError as exc:  # pragma: no cover
         "Use /home/wzw/Quant/fresearch/alphagen/.venv/bin/python"
     ) from exc
 
+DEFAULT_START = "2018-01-01"
 DEFAULT_END = date.today().isoformat()
 DEFAULT_FEA_ROOT = "/home/wzw/Quant/data/raw_data/financial/fea"
 DEFAULT_BATCH_SIZE = 80
@@ -645,9 +646,11 @@ def run(args: argparse.Namespace) -> int:
         args, base, start, end, local_path, fea_root, coverage, logger,
     )
     logger.info(
-        "START mode=%s start=%s end=%s task_day=%s symbols=%d tables=%s batch=%d fea=%s",
+        "START mode=%s start=%s end=%s task_day=%s symbols=%d tables=%s "
+        "batch=%d merge=%s fea=%s",
         args.mode, start, end, task_day, len(codes),
-        [spec.name for spec in specs], args.batch_size, fea_root,
+        [spec.name for spec in specs], args.batch_size,
+        bool(getattr(args, "merge", False)), fea_root,
     )
 
     table_stats = []
@@ -660,7 +663,7 @@ def run(args: argparse.Namespace) -> int:
                 begin, stop = (begin_e, end_e) if spec.window == "equity" else (begin_r, end_r)
                 summary = pull_codes_table(
                     info, spec, codes, begin, stop, fea_root, coverage,
-                    merge=False, skip_existing=args.skip_existing,
+                    merge=bool(args.merge), skip_existing=args.skip_existing,
                     batch_size=args.batch_size, logger=logger, stats=stats,
                 )
                 wrote_files += summary["wrote"]
@@ -747,6 +750,11 @@ def main() -> None:
     parser.add_argument("--tables", help="comma-separated table names (default: all six)")
     parser.add_argument("--skip-existing", action="store_true",
                         help="backfill: skip stocks that already have a parquet or empty coverage")
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help="backfill: append into existing parquets instead of replacing them",
+    )
     parser.add_argument("--creds", default=DEFAULT_CREDS,
                         help="AmazingData credentials file")
     args = parser.parse_args()
@@ -758,6 +766,17 @@ def main() -> None:
         parser.error("--batch-size must be >= 1")
     if args.mode == "daily" and args.skip_existing:
         parser.error("daily mode always re-checks; do not pass --skip-existing")
+    if args.mode == "daily" and args.merge:
+        parser.error("daily mode already merges; do not pass --merge")
+    if args.mode == "backfill" and args.merge and args.skip_existing:
+        parser.error("backfill --merge cannot be combined with --skip-existing")
+    if args.mode == "backfill" and not args.merge:
+        end = parse_date(args.end or DEFAULT_END)
+        if end < "2020-01-01":
+            parser.error(
+                "backfill ending before 2020-01-01 requires --merge "
+                "so existing 2020+ rows are kept"
+            )
     try:
         _safe_ad_exit(run(args))
     except Exception:

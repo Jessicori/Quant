@@ -361,8 +361,13 @@ def test_validate_tmp_candidates_skips_existing_and_excludes_zero(
 
     def fake_run(metadata_path, **kwargs):
         calls.append(Path(metadata_path).parent.name)
-        report = {"monthly_mean_ic": 0.03, "monthly_mean_icir": 0.04}
-        output = Path(metadata_path).parent
+        report = {
+            "monthly_mean_ic": 0.03,
+            "monthly_mean_icir": 0.04,
+            "monthly_mean_rank_ic": 0.05,
+        }
+        output = Path(kwargs["output_dir"]) if kwargs.get("output_dir") else Path(metadata_path).parent
+        output.mkdir(parents=True, exist_ok=True)
         (output / "validation_report.json").write_text(
             json.dumps(report), encoding="utf-8"
         )
@@ -386,6 +391,77 @@ def test_validate_tmp_candidates_skips_existing_and_excludes_zero(
     statuses = {item["candidate"]: item["status"] for item in summary["results"]}
     assert statuses == {"001": "skipped", "002": "ok"}
     assert (tmp_root / "validate_batch_summary.json").is_file()
+
+
+def test_validate_tmp_candidates_force_and_output_subdir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    tmp_root = tmp_path / "tmp"
+    formula = "high/close"
+    hashed = expression_hash(formula)
+    metadata = {
+        "source_candidate_id": "TMP-TEST-001",
+        "name": "sample",
+        "formula": formula,
+        "expression_hash": hashed,
+    }
+    candidate = tmp_root / "001"
+    candidate.mkdir(parents=True)
+    (candidate / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    (candidate / "validation_values.fea").write_bytes(b"placeholder")
+    (candidate / "validation_report.json").write_text(
+        json.dumps(
+            {
+                "source_candidate_id": "TMP-TEST-001",
+                "expression_hash": hashed,
+                "monthly_mean_ic": 0.11,
+                "monthly_mean_icir": 0.22,
+                "factor_missing_probability": 0.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+
+    def fake_run(metadata_path, **kwargs):
+        calls.append(str(kwargs.get("output_dir")))
+        report = {
+            "monthly_mean_ic": 0.03,
+            "monthly_mean_icir": 0.04,
+            "monthly_mean_rank_ic": 0.05,
+        }
+        output = Path(kwargs["output_dir"])
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "validation_report.json").write_text(
+            json.dumps(report), encoding="utf-8"
+        )
+        return type(
+            "Result",
+            (),
+            {
+                "output_dir": output,
+                "report": report,
+                "daily_metrics": pd.DataFrame({"date": ["20210104"]}),
+                "monthly_metrics": pd.DataFrame({"month": ["2021-01"]}),
+            },
+        )()
+
+    monkeypatch.setattr("factor_library.validate_candidate.run_validation", fake_run)
+    skipped = validate_tmp_candidates(tmp_root=tmp_root, plots=False)
+    assert skipped["counts"]["skipped"] == 1
+    assert calls == []
+
+    sub = validate_tmp_candidates(
+        tmp_root=tmp_root, plots=False, output_subdir="h21"
+    )
+    assert sub["counts"] == {"ok": 1, "skipped": 0, "error": 0}
+    assert Path(calls[0]).name == "h21"
+    assert (candidate / "validation_report.json").is_file()
+    assert (candidate / "h21" / "validation_report.json").is_file()
+
+    forced = validate_tmp_candidates(tmp_root=tmp_root, plots=False, force=True)
+    assert forced["counts"]["ok"] == 1
+    assert len(calls) == 2
 
 
 def test_alpha191_field_catalog_formulas_parse() -> None:
@@ -425,3 +501,19 @@ def test_alpha191_field_catalog_formulas_parse() -> None:
         formula = catalog[field_name]["formula"]
         assert _normalise_formula_for_parser(formula)
         _parse_formula(parser, formula)
+
+
+def test_eps_constant_replace_keeps_field_names() -> None:
+    assert _normalise_formula_for_parser("f_eps_sq") == "f_eps_sq"
+    assert _normalise_formula_for_parser("f_eps_ttm_yoy") == "f_eps_ttm_yoy"
+    assert (
+        _normalise_formula_for_parser("volume/(Mean(volume,5)+eps)")
+        == "volume/(Mean(volume,5)+0.000000000001)"
+    )
+    parser = make_gp_parser(
+        feature_enum=build_feature_enum(["f_eps_sq", "f_eps_ttm", "volume"]),
+        ignore_case=True,
+        non_positive_time_deltas_allowed=False,
+    )
+    _parse_formula(parser, "f_eps_sq")
+    _parse_formula(parser, "volume/(Mean(volume,5)+eps)")

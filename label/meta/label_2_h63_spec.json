@@ -1,0 +1,26 @@
+{
+  "name": "ret_1300_buy_d63_1300",
+  "execution_day": "D",
+  "signal_day": "D-1",
+  "entry": "D 13:00 (from label_2 compounding)",
+  "exit": "D+63 13:00 (from label_2 compounding)",
+  "formula": "y_H(D) = prod_(k=0..63-1 skip NaN) (1+y(D+k)) - 1; if y(D+63-1) is NaN, push endpoint to next finite y",
+  "date_semantics": "date is the actual execution day",
+  "column": "y",
+  "holding_window": "D 13:00 → D+63 13:00, compounded from label_2",
+  "horizon_trading_days": 63,
+  "source": "/home/wzw/Quant/label/label_2.fea",
+  "label_dir": "/home/wzw/Quant/label/label_2_h63",
+  "start": "20210104",
+  "end": "20260910",
+  "n_label_days": 1380,
+  "n_stocks": 3022,
+  "n_rows": 4170360,
+  "valid_rate": 0.8597691805983176,
+  "nan_rule": {
+    "start_nan": "y_H(D) is NaN if y(D) is NaN",
+    "window_nan": "NaNs inside [D, D+H) skipped (return 0), window not extended",
+    "end_nan": "if y(D+H-1) is NaN, multiply the next finite y; else NaN",
+    "short_calendar": "NaN if calendar has no D+H-1"
+  }
+}
