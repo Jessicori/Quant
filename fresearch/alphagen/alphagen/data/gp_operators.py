@@ -363,6 +363,46 @@ class TsRankRegRes(PairRollingOperator):
             rr[..., -1] - rr.nanmean(dim=-1)
         )
 
+
+# ---------------------------------------------------------------------------
+# Cross-section extras
+# ---------------------------------------------------------------------------
+
+class CSNeutralize(BinaryOperator):
+    """Cross-sectional OLS residual of ``lhs`` regressed on ``[1, rhs]`` per day.
+
+    For each trading day (dim 0), fit ``y = a + b*x`` across the stock axis
+    (dim 1) using only stocks where both ``y`` and ``x`` are finite, then return
+    the residual ``y - (a + b*x)``. This strips the ``x`` exposure (e.g. size
+    when ``x = Log(f_mkt_cap)``) while leaving factor values in their own units.
+
+    NaN policy (mirrors the cross-sectional spirit of ``CSRank``):
+      - entries where ``y`` or ``x`` is non-finite → NaN;
+      - days with fewer than 2 valid stocks, or no cross-sectional variation in
+        ``x`` (``x`` constant), → NaN (the slope is unidentified).
+    """
+
+    _EPS = 1e-12
+
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        y, x = lhs, rhs
+        valid = torch.isfinite(y) & torch.isfinite(x)               # (L, S)
+        n = valid.sum(dim=1, keepdim=True)                          # (L, 1)
+        denom = n.clamp(min=1).to(dtype=y.dtype)
+        yf = torch.where(valid, y, torch.zeros_like(y))
+        xf = torch.where(valid, x, torch.zeros_like(x))
+        ybar = yf.sum(dim=1, keepdim=True) / denom                  # (L, 1)
+        xbar = xf.sum(dim=1, keepdim=True) / denom
+        yc = torch.where(valid, y - ybar, torch.zeros_like(y))
+        xc = torch.where(valid, x - xbar, torch.zeros_like(x))
+        sxx = (xc * xc).sum(dim=1, keepdim=True)                    # (L, 1)
+        sxy = (xc * yc).sum(dim=1, keepdim=True)
+        beta = sxy / sxx.clamp(min=self._EPS)                       # (L, 1)
+        resid = yc - beta * xc                                      # (L, S)
+        ok = valid & (n >= 2) & (sxx > self._EPS)                   # broadcast → (L, S)
+        return torch.where(ok, resid, torch.full_like(y, float("nan")))
+
+
 # ---------------------------------------------------------------------------
 # Registry: operators + aliases for ExpressionParser
 # ---------------------------------------------------------------------------
@@ -439,6 +479,8 @@ GP_OP_ALIASES: Dict[str, List[Type[Operator]]] = {
     "ts_rankregres": [TsRankRegRes],
     # cross-section
     "cs_rank": [CSRank],
+    "CSNeutralize": [CSNeutralize],
+    "cs_neutralize": [CSNeutralize],
 }
 
 # DEAP primitive name → Expression constructor class (first choice for tree→AST)

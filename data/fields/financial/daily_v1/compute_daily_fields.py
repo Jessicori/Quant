@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compute daily financial fields from Layer-0 statements + 1d close.
+"""Compute daily financial ratio fields from Layer-0 statements + 1d close.
 
 Input:
     data/raw_data/financial/fea/{income,balance_sheet,cash_flow,equity_structure}/*.parquet
@@ -9,8 +9,9 @@ Output:
     data/fields/financial/daily_v1/daily/{YYYYMMDD}.fea
 
 Date semantics: file date T is the source trading day. T-day fields may use
-reports with ANN_DATE/ACTUAL_ANN_DATE <= T (same-day included). No T-1
-execution-day shift happens here.
+reports with ACTUAL_ANN_DATE <= T (same-day included). Before a report's
+announcement day the field carries the previous report forward. No T-1
+execution-day shift happens here (the factor library does source-day -> T+1).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from field_defs import (  # noqa: E402
     BATCH_NAME,
     BS_COLS,
+    CASH_ITEMS,
     CASH_YTD_COLS,
     DAILY_DIR,
     DEFAULT_START,
@@ -40,8 +42,10 @@ from field_defs import (  # noqa: E402
     FEATURE_NAMES,
     FIN_ROOT,
     FORCE_T1_DIFF,
+    IBD_COLS,
+    INCOME_ITEMS,
     INCOME_YTD_COLS,
-    ITEMS,
+    INDUSTRY_ROOT,
     META_DIR,
     ONE_D_ROOT,
     STD_MMDD,
@@ -89,6 +93,13 @@ def _growth(now: pd.Series, base: pd.Series) -> pd.Series:
     return _safe_div(now - base, base.abs())
 
 
+def _map_period(series: pd.Series, fn) -> pd.Series:
+    return series.map(lambda v: fn(v) if pd.notna(v) else pd.NA)
+
+
+# --------------------------------------------------------------------------- #
+# Loading
+# --------------------------------------------------------------------------- #
 def _read_parquet(path: Path, columns: list[str]) -> pd.DataFrame:
     available = set(pq.read_schema(path).names)
     use = [col for col in columns if col in available]
@@ -164,14 +175,7 @@ def load_panels(
 
     income_cols = list(KEY_COLS) + list(INCOME_YTD_COLS)
     cf_cols = list(KEY_COLS) + list(CASH_YTD_COLS)
-    bs_cols = [
-        "MARKET_CODE",
-        "STATEMENT_TYPE",
-        "REPORTING_PERIOD",
-        "ANN_DATE",
-        "ACTUAL_ANN_DATE",
-        *BS_COLS,
-    ]
+    bs_cols = list(KEY_COLS) + list(BS_COLS)
     eq_cols = ["MARKET_CODE", "CHANGE_DATE", "ANN_DATE", *EQUITY_COLS]
 
     income = _prep_statement(_load_table("income", income_cols, fin_root, symbols), INCOME_YTD_COLS)
@@ -183,32 +187,80 @@ def load_panels(
         income["rev"] = income["TOT_OPERA_REV"].where(
             income["TOT_OPERA_REV"].notna(), income["OPERA_REV"]
         )
+        income["sales"] = income["OPERA_REV"]
+        income["cogs"] = income["LESS_OPERA_COST"]
         income["np_parent"] = income["NET_PRO_EXCL_MIN_INT_INC"]
+        income["np_all"] = income["NET_PRO_INCL_MIN_INT_INC"]
         income["np_deducted"] = income["NET_PRO_AFTER_DED_NR_GL"]
-        income["eps"] = income["BASIC_EPS"]
-        income["ebit"] = income["EBIT"]
     else:
-        for key in ("rev", "np_parent", "np_deducted", "eps", "ebit"):
+        for key in INCOME_ITEMS:
             income[key] = np.nan
 
     if not cash.empty:
         cash["cfo"] = cash["NET_CASH_FLOWS_OPERA_ACT"]
         cash["capex"] = cash["CASH_PAID_PUR_CONST_FIOLTA"]
-        cash["fcf"] = cash["cfo"] - cash["capex"]
     else:
         cash["cfo"] = np.nan
         cash["capex"] = np.nan
-        cash["fcf"] = np.nan
-
-    if not balance.empty:
-        balance["equity_parent"] = balance["TOT_SHARE_EQUITY_EXCL_MIN_INT"]
 
     panels = {"income": income, "cash": cash, "balance": balance, "equity": equity}
     _PANEL_CACHE[cache_key] = panels
     return panels
 
 
+def load_industry(industry_root: Path, day: str, symbols: set[str] | None = None) -> pd.DataFrame:
+    """SW-L1 membership + industry index EP/BP for source day T.
+
+    Returns columns: code, f_ind_code, f_ind_ep, f_ind_bp.
+    - membership: from weight/{day}.parquet; dual-industry -> larger WEIGHT.
+    - f_ind_code: numeric SW-L1 index code (e.g. 801010).
+    - f_ind_ep/bp: 1/PE, 1/PB from daily/{day}.parquet (PE/PB<=0 -> NaN).
+    Empty frame when either file is missing (columns preserved).
+    """
+    cols = ["code", "f_ind_code", "f_ind_ep", "f_ind_bp"]
+    wpath = industry_root / "weight" / f"{day}.parquet"
+    dpath = industry_root / "daily" / f"{day}.parquet"
+    if not wpath.is_file() or not dpath.is_file():
+        return pd.DataFrame(columns=cols)
+    w = pd.read_parquet(wpath, columns=["INDEX_CODE", "CON_CODE", "WEIGHT"])
+    d = pd.read_parquet(dpath, columns=["INDEX_CODE", "PE", "PB"])
+    if w.empty or d.empty:
+        return pd.DataFrame(columns=cols)
+    w = w.copy()
+    w["code"] = w["CON_CODE"].map(to_field_code)
+    w["WEIGHT"] = pd.to_numeric(w["WEIGHT"], errors="coerce")
+    # dual-industry: keep the larger-weight membership per stock
+    w = w.sort_values("WEIGHT").drop_duplicates("code", keep="last")
+    w["f_ind_code"] = pd.to_numeric(
+        w["INDEX_CODE"].astype(str).str.extract(r"(\d+)")[0], errors="coerce"
+    )
+    d = d.copy()
+    pe = pd.to_numeric(d["PE"], errors="coerce")
+    pb = pd.to_numeric(d["PB"], errors="coerce")
+    d["ind_ep"] = np.where(pe > 0, 1.0 / pe, np.nan)
+    d["ind_bp"] = np.where(pb > 0, 1.0 / pb, np.nan)
+    ind = d.drop_duplicates("INDEX_CODE", keep="last").set_index("INDEX_CODE")[["ind_ep", "ind_bp"]]
+    w = w.join(ind, on="INDEX_CODE")
+    out = pd.DataFrame(
+        {
+            "code": w["code"].to_numpy(),
+            "f_ind_code": w["f_ind_code"].to_numpy(),
+            "f_ind_ep": w["ind_ep"].to_numpy(),
+            "f_ind_bp": w["ind_bp"].to_numpy(),
+        }
+    )
+    out = out.dropna(subset=["code"]).drop_duplicates("code", keep="last")
+    if symbols is not None:
+        field_codes = {to_field_code(code) for code in symbols}
+        out = out[out["code"].isin(field_codes)]
+    return out.reset_index(drop=True)
+
+
+# --------------------------------------------------------------------------- #
+# As-of + single-quarter + TTM
+# --------------------------------------------------------------------------- #
 def _asof_latest(frame: pd.DataFrame, day: str, st: str | None = None) -> pd.DataFrame:
+    """Rows visible at T; per (code, rp) keep the latest ACTUAL_ANN_DATE <= T."""
     if frame.empty:
         return frame
     out = frame.loc[frame["actual"] <= day].copy()
@@ -223,12 +275,12 @@ def _asof_latest(frame: pd.DataFrame, day: str, st: str | None = None) -> pd.Dat
 
 
 def _item_frames(t1: pd.DataFrame, t2: pd.DataFrame, items: tuple[str, ...]) -> pd.DataFrame:
-    """One row per (code, rp) with ytd + sq for each item."""
+    """One row per (code, rp) with {item}_ytd and {item}_sq."""
     if t1.empty:
-        return pd.DataFrame(columns=["code", "rp", *[f"{item}_ytd" for item in items], *[f"{item}_sq" for item in items]])
+        return pd.DataFrame(columns=["code", "rp", *[f"{i}_ytd" for i in items], *[f"{i}_sq" for i in items]])
 
-    base = t1[["code", "rp"] + [item for item in items if item in t1.columns]].copy()
-    base = base.rename(columns={item: f"{item}_ytd" for item in items if item in base.columns})
+    base = t1[["code", "rp"] + [i for i in items if i in t1.columns]].copy()
+    base = base.rename(columns={i: f"{i}_ytd" for i in items if i in base.columns})
     t2_idx = (
         t2.set_index(["code", "rp"])
         if (not t2.empty and {"code", "rp"}.issubset(t2.columns))
@@ -248,15 +300,15 @@ def _item_frames(t1: pd.DataFrame, t2: pd.DataFrame, items: tuple[str, ...]) -> 
         if item not in FORCE_T1_DIFF and not t2_idx.empty and item in t2_idx.columns:
             t2_key = pd.MultiIndex.from_arrays([base["code"], base["rp"]])
             t2_sq = t2_idx[item].reindex(t2_key)
-            sq = t2_sq.to_numpy()
-            sq = pd.Series(sq, index=base.index, dtype="float64").where(
-                pd.notna(sq), pd.Series(sq_from_t1, index=base.index)
+            sq = pd.Series(t2_sq.to_numpy(), index=base.index, dtype="float64").where(
+                pd.notna(t2_sq.to_numpy()), pd.Series(sq_from_t1, index=base.index)
             )
         base[f"{item}_sq"] = sq
     return base
 
 
-def _true_ttm(sq: pd.Series, code: pd.Series, rp: pd.Series) -> pd.Series:
+def _sq_ttm(sq: pd.Series, code: pd.Series, rp: pd.Series) -> pd.Series:
+    """Sum of four consecutive single quarters ending at rp."""
     idx = pd.MultiIndex.from_arrays([code, rp])
     lookup = pd.Series(sq.to_numpy(), index=idx)
     parts = [lookup.reindex(idx).to_numpy()]
@@ -270,7 +322,31 @@ def _true_ttm(sq: pd.Series, code: pd.Series, rp: pd.Series) -> pd.Series:
     return pd.Series(total, index=sq.index, dtype="float64")
 
 
-def _lookup_pair(frame: pd.DataFrame, column: str, code: pd.Series, rp: pd.Series) -> pd.Series:
+def _add_true_ttm(items_df: pd.DataFrame, item: str) -> None:
+    """TTM via annual identity YTD(P)+YTD(prevFY)-YTD(prevFY_sameQ); sq-sum fallback."""
+    if items_df.empty:
+        items_df[f"{item}_ttm_true"] = pd.Series(dtype="float64")
+        return
+    code = items_df["code"]
+    rp = items_df["rp"]
+    ytd_now = items_df[f"{item}_ytd"].to_numpy()
+    ytd_lookup = pd.Series(ytd_now, index=pd.MultiIndex.from_arrays([code, rp]))
+
+    def ytd_at(rps: pd.Series) -> np.ndarray:
+        return ytd_lookup.reindex(pd.MultiIndex.from_arrays([code, rps])).to_numpy()
+
+    year = rp.str[:4].astype(int)
+    mmdd = rp.str[4:]
+    prev_fy = (year - 1).astype(str) + "1231"
+    prev_fy_q = (year - 1).astype(str) + mmdd
+    identity = ytd_now + ytd_at(prev_fy) - ytd_at(prev_fy_q)
+    is_fy = mmdd.eq("1231").to_numpy()
+    identity = np.where(is_fy, ytd_now, identity)  # FY TTM = its own YTD
+    sq_sum = _sq_ttm(items_df[f"{item}_sq"], code, rp).to_numpy()
+    items_df[f"{item}_ttm_true"] = np.where(np.isfinite(identity), identity, sq_sum)
+
+
+def _lookup(frame: pd.DataFrame, column: str, code: pd.Series, rp: pd.Series) -> pd.Series:
     if frame.empty or column not in frame.columns:
         return pd.Series(np.nan, index=code.index, dtype="float64")
     lookup = frame.drop_duplicates(["code", "rp"], keep="last").set_index(["code", "rp"])[column]
@@ -278,34 +354,94 @@ def _lookup_pair(frame: pd.DataFrame, column: str, code: pd.Series, rp: pd.Serie
     return pd.Series(lookup.reindex(keys).to_numpy(), index=code.index, dtype="float64")
 
 
-def _lookup_ytd(t1: pd.DataFrame, item: str, code: pd.Series, rp: pd.Series) -> pd.Series:
-    return _lookup_pair(t1, item, code, rp)
+def _current_period(frame: pd.DataFrame, out_code: pd.Series) -> pd.Series:
+    if frame.empty:
+        return pd.Series(pd.NA, index=out_code.index)
+    cur = frame.sort_values(["code", "rp"]).drop_duplicates("code", keep="last")[["code", "rp"]]
+    merged = pd.DataFrame({"code": out_code.to_numpy()}).merge(cur, on="code", how="left")
+    return pd.Series(merged["rp"].to_numpy(), index=out_code.index)
 
 
-def _lookup_sq(items_df: pd.DataFrame, item: str, code: pd.Series, rp: pd.Series) -> pd.Series:
-    return _lookup_pair(items_df, f"{item}_sq", code, rp)
+def _shares_asof(equity: pd.DataFrame, out_code: pd.Series, ymd: str) -> pd.Series:
+    if equity.empty:
+        return pd.Series(np.nan, index=out_code.index, dtype="float64")
+    snap = (
+        equity.loc[equity["change_date"] <= ymd]
+        .sort_values(["code", "change_date"])
+        .drop_duplicates("code", keep="last")
+        .set_index("code")["TOT_SHARE"]
+    )
+    return pd.Series(snap.reindex(out_code.to_numpy()).to_numpy(), index=out_code.index, dtype="float64")
 
 
-def _lookup_ttm(items_df: pd.DataFrame, item: str, code: pd.Series, rp: pd.Series) -> pd.Series:
-    return _lookup_pair(items_df, f"{item}_ttm_true", code, rp)
+def _sue(inc_items: pd.DataFrame, out_code: pd.Series, rp: pd.Series) -> np.ndarray:
+    """SUE = u(P) / std(u(P-1)..u(P-8)); u(q)=sq(np_parent,q)-sq(np_parent,yoy q)."""
+    if inc_items.empty or "np_parent_sq" not in inc_items.columns:
+        return np.full(len(out_code), np.nan)
+    sq = pd.Series(
+        inc_items["np_parent_sq"].to_numpy(),
+        index=pd.MultiIndex.from_arrays([inc_items["code"], inc_items["rp"]]),
+    )
+
+    def sq_at(codes: pd.Series, rps: pd.Series) -> np.ndarray:
+        return sq.reindex(pd.MultiIndex.from_arrays([codes.to_numpy(), rps.to_numpy()])).to_numpy()
+
+    def u_at(rps: pd.Series) -> np.ndarray:
+        rps_ly = _map_period(rps, yoy_period)
+        return sq_at(out_code, rps) - sq_at(out_code, rps_ly)
+
+    u_now = u_at(rp)
+    hist = []
+    cursor = rp.copy()
+    for _ in range(8):
+        cursor = _map_period(cursor, prev_period)
+        hist.append(u_at(cursor))
+    stack = np.vstack(hist)  # 8 x N
+    ok = np.isfinite(stack).all(axis=0)
+    sigma = np.full(stack.shape[1], np.nan)
+    if ok.any():
+        sigma[ok] = np.std(stack[:, ok], axis=0, ddof=1)
+    good = np.isfinite(u_now) & np.isfinite(sigma) & (sigma > EPS)
+    out = np.full(len(out_code), np.nan)
+    out[good] = u_now[good] / sigma[good]
+    return out
 
 
-def _proxy_ttm(t1: pd.DataFrame, item: str, codes: pd.Series, day: str) -> pd.Series:
-    year = int(day[:4])
-    mmdd = day[4:]
-    annual_rp = f"{year - 1}1231"
-    h1_rp = f"{year}0630"
-    annual = _lookup_ytd(t1, item, codes, pd.Series(annual_rp, index=codes.index))
-    if mmdd <= "0630":
-        return annual
-    h1 = _lookup_ytd(t1, item, codes, pd.Series(h1_rp, index=codes.index))
-    return (h1 * 2.0).where(h1.notna(), annual)
+def _clocks(panels: dict[str, pd.DataFrame], day: str, out_code: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    frames = []
+    for key in ("income", "cash", "balance"):
+        f = panels[key]
+        if not f.empty:
+            frames.append(f[["code", "rp", "actual"]])
+    if not frames:
+        nan = np.full(len(out_code), np.nan)
+        return nan, nan
+    allrows = pd.concat(frames, ignore_index=True)
+    vis = allrows.loc[allrows["actual"] <= day]
+    if vis.empty:
+        nan = np.full(len(out_code), np.nan)
+        return nan, nan
+    t = pd.Timestamp(day)
+    max_ann = vis.groupby("code")["actual"].max()
+    first_ann = vis.groupby(["code", "rp"])["actual"].min().reset_index()
+    d_rep = first_ann.groupby("code")["actual"].max()
+
+    def to_days(series: pd.Series) -> pd.Series:
+        aligned = series.reindex(out_code.to_numpy())
+        dt = pd.to_datetime(aligned, format="%Y%m%d", errors="coerce")
+        return (t - dt).dt.days
+
+    return to_days(max_ann).to_numpy(), to_days(d_rep).to_numpy()
 
 
+# --------------------------------------------------------------------------- #
+# Main per-day computation
+# --------------------------------------------------------------------------- #
 def compute_fields_asof(
     panels: dict[str, pd.DataFrame],
     day: str,
     prices: pd.DataFrame,
+    industry: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     income = panels["income"]
     cash = panels["cash"]
@@ -318,94 +454,151 @@ def compute_fields_asof(
     cf2 = _asof_latest(cash, day, "2")
     bs1 = _asof_latest(balance, day, "1")
 
-    inc_items = _item_frames(inc1, inc2, ("rev", "np_parent", "np_deducted", "eps", "ebit"))
-    cf_items = _item_frames(cf1, cf2, ("cfo", "fcf"))
-
-    for item in ("rev", "np_parent", "np_deducted", "eps", "ebit"):
-        if not inc_items.empty:
-            ttm = _true_ttm(inc_items[f"{item}_sq"], inc_items["code"], inc_items["rp"])
-            fy = inc_items["rp"].str.endswith("1231")
-            ytd = inc_items[f"{item}_ytd"]
-            inc_items[f"{item}_ttm_true"] = ttm.where(ttm.notna(), ytd.where(fy))
-    for item in ("cfo", "fcf"):
-        if not cf_items.empty:
-            ttm = _true_ttm(cf_items[f"{item}_sq"], cf_items["code"], cf_items["rp"])
-            fy = cf_items["rp"].str.endswith("1231")
-            ytd = cf_items[f"{item}_ytd"]
-            cf_items[f"{item}_ttm_true"] = ttm.where(ttm.notna(), ytd.where(fy))
+    inc_items = _item_frames(inc1, inc2, INCOME_ITEMS)
+    cf_items = _item_frames(cf1, cf2, CASH_ITEMS)
+    for item in INCOME_ITEMS:
+        _add_true_ttm(inc_items, item)
+    for item in CASH_ITEMS:
+        _add_true_ttm(cf_items, item)
 
     codes = prices["code"].drop_duplicates().sort_values().reset_index(drop=True)
     out = pd.DataFrame({"code": codes})
+    oc = out["code"]
 
-    if inc1.empty:
-        current = pd.DataFrame({"code": codes, "rp": pd.NA})
-    else:
-        current = (
-            inc1.sort_values(["code", "rp"])
-            .drop_duplicates("code", keep="last")[["code", "rp"]]
-        )
-        current = out[["code"]].merge(current, on="code", how="left")
+    rp = _current_period(inc1, oc)
+    rp_ly = _map_period(rp, yoy_period)
+    rp_prev = _map_period(rp, prev_period)
+    rp_cf = _current_period(cf1, oc)
+    rp_cf_ly = _map_period(rp_cf, yoy_period)
+    rp_cf_prev = _map_period(rp_cf, prev_period)
+    rp_bs = _current_period(bs1, oc)
+    rp_bs_ly = _map_period(rp_bs, yoy_period)
 
-    rp = current["rp"]
-    rp_ly = rp.map(lambda value: yoy_period(value) if pd.notna(value) else pd.NA)
-    rp_prev = rp.map(lambda value: prev_period(value) if pd.notna(value) else pd.NA)
+    # --- income TTM / sq lookups (at income current period) ---
+    def inc_ttm(item: str, rps: pd.Series) -> pd.Series:
+        return _lookup(inc_items, f"{item}_ttm_true", oc, rps)
 
-    def attach_item(store: pd.DataFrame, t1: pd.DataFrame, item: str) -> None:
-        sq_now = _lookup_sq(store, item, current["code"], rp)
-        sq_ly = _lookup_sq(store, item, current["code"], rp_ly)
-        sq_prev = _lookup_sq(store, item, current["code"], rp_prev)
-        true_now = _lookup_ttm(store, item, current["code"], rp)
-        true_ly = _lookup_ttm(store, item, current["code"], rp_ly)
-        proxy = _proxy_ttm(t1, item, out["code"], day)
-        ttm = true_now.where(true_now.notna(), proxy)
-        out[f"f_{item}_sq"] = sq_now.to_numpy()
-        out[f"f_{item}_ttm"] = ttm.to_numpy()
-        out[f"f_{item}_sq_yoy"] = _growth(sq_now, sq_ly).to_numpy()
-        out[f"f_{item}_sq_qoq"] = _growth(sq_now, sq_prev).to_numpy()
-        ttm_yoy = _growth(true_now, true_ly)
-        ttm_yoy = ttm_yoy.where(true_now.notna() & true_ly.notna())
-        out[f"f_{item}_ttm_yoy"] = ttm_yoy.to_numpy()
+    def inc_sq(item: str, rps: pd.Series) -> pd.Series:
+        return _lookup(inc_items, f"{item}_sq", oc, rps)
 
-    for item in ("rev", "np_parent", "np_deducted", "eps", "ebit"):
-        attach_item(inc_items, inc1, item)
-    for item in ("cfo", "fcf"):
-        attach_item(cf_items, cf1, item)
+    def cf_ttm(item: str, rps: pd.Series) -> pd.Series:
+        return _lookup(cf_items, f"{item}_ttm_true", oc, rps)
 
-    # Valuation
+    def cf_sq(item: str, rps: pd.Series) -> pd.Series:
+        return _lookup(cf_items, f"{item}_sq", oc, rps)
+
+    def bs_at(col: str, rps: pd.Series) -> pd.Series:
+        return _lookup(bs1, col, oc, rps)
+
+    ttm_np = inc_ttm("np_parent", rp)
+    ttm_np_all = inc_ttm("np_all", rp)
+    ttm_rev = inc_ttm("rev", rp)
+    ttm_sales = inc_ttm("sales", rp)
+    ttm_cogs = inc_ttm("cogs", rp)
+    ttm_cfo_inc = cf_ttm("cfo", rp)  # cfo at income period (cross-statement fields)
+
+    # --- market cap ---
     close = prices.drop_duplicates("code", keep="last").set_index("code")["close"]
-    close = close.reindex(out["code"]).to_numpy()
+    close = pd.Series(close.reindex(oc.to_numpy()).to_numpy(), index=out.index, dtype="float64")
+    shares_now = _shares_asof(equity, oc, day)
+    mkt = close * shares_now * 10000.0
+    mkt = mkt.where(mkt > 0)
+    out["f_mkt_cap"] = mkt.to_numpy()
 
-    if equity.empty:
-        shares = pd.Series(np.nan, index=out["code"])
+    # --- 1. valuation yields ---
+    out["f_ep"] = _safe_div(ttm_np, mkt).to_numpy()
+    eq_bs = bs_at("TOT_SHARE_EQUITY_EXCL_MIN_INT", rp_bs)
+    out["f_bp"] = _safe_div(eq_bs.where(eq_bs > 0), mkt).to_numpy()
+    out["f_sp"] = _safe_div(ttm_rev.where(ttm_rev > 0), mkt).to_numpy()
+    ttm_cfo_cf = cf_ttm("cfo", rp_cf)
+    out["f_cfp"] = _safe_div(ttm_cfo_cf, mkt).to_numpy()
+    ttm_capex_cf = cf_ttm("capex", rp_cf)
+    fcf = ttm_cfo_cf - ttm_capex_cf
+    fcf = fcf.where(ttm_cfo_cf.notna() & ttm_capex_cf.notna())
+    out["f_fcfp"] = _safe_div(fcf, mkt).to_numpy()
+
+    # --- 2. profitability ---
+    eq_now = bs_at("TOT_SHARE_EQUITY_EXCL_MIN_INT", rp)
+    eq_ly = bs_at("TOT_SHARE_EQUITY_EXCL_MIN_INT", rp_ly)
+    avg_eq = ((eq_now + eq_ly) / 2.0).where(eq_now.notna() & eq_ly.notna())
+    ta_now = bs_at("TOTAL_ASSETS", rp)
+    ta_ly = bs_at("TOTAL_ASSETS", rp_ly)
+    avg_ta = ((ta_now + ta_ly) / 2.0).where(ta_now.notna() & ta_ly.notna())
+    out["f_roe"] = _safe_div(ttm_np, avg_eq.where(avg_eq > 0)).to_numpy()
+    out["f_roa"] = _safe_div(ttm_np_all, avg_ta.where(avg_ta > 0)).to_numpy()
+    gross = (ttm_sales - ttm_cogs).where(ttm_sales.notna() & ttm_cogs.notna())
+    out["f_gpm"] = _safe_div(gross, ttm_sales.where(ttm_sales > 0)).to_numpy()
+    out["f_gpoa"] = _safe_div(gross, avg_ta.where(avg_ta > 0)).to_numpy()
+    out["f_ato"] = _safe_div(ttm_sales.where(ttm_sales > 0), avg_ta.where(avg_ta > 0)).to_numpy()
+
+    # --- 3. earnings quality ---
+    accr = (ttm_np_all - ttm_cfo_inc).where(ttm_np_all.notna() & ttm_cfo_inc.notna())
+    out["f_acc"] = _safe_div(accr, avg_ta.where(avg_ta > 0)).to_numpy()
+
+    # --- 4. growth (TTM yoy) ---
+    out["f_rev_yoy"] = _growth(ttm_rev, inc_ttm("rev", rp_ly)).to_numpy()
+    out["f_np_yoy"] = _growth(ttm_np, inc_ttm("np_parent", rp_ly)).to_numpy()
+    out["f_np_ded_yoy"] = _growth(inc_ttm("np_deducted", rp), inc_ttm("np_deducted", rp_ly)).to_numpy()
+    out["f_cfo_yoy"] = _growth(ttm_cfo_cf, cf_ttm("cfo", rp_cf_ly)).to_numpy()
+
+    # --- 5. growth (single-quarter yoy) ---
+    out["f_rev_sq_yoy"] = _growth(inc_sq("rev", rp), inc_sq("rev", rp_ly)).to_numpy()
+    out["f_np_sq_yoy"] = _growth(inc_sq("np_parent", rp), inc_sq("np_parent", rp_ly)).to_numpy()
+    out["f_np_ded_sq_yoy"] = _growth(inc_sq("np_deducted", rp), inc_sq("np_deducted", rp_ly)).to_numpy()
+    out["f_cfo_sq_yoy"] = _growth(cf_sq("cfo", rp_cf), cf_sq("cfo", rp_cf_ly)).to_numpy()
+
+    # --- 6. growth (single-quarter qoq) ---
+    out["f_rev_sq_qoq"] = _growth(inc_sq("rev", rp), inc_sq("rev", rp_prev)).to_numpy()
+    out["f_np_sq_qoq"] = _growth(inc_sq("np_parent", rp), inc_sq("np_parent", rp_prev)).to_numpy()
+    out["f_np_ded_sq_qoq"] = _growth(inc_sq("np_deducted", rp), inc_sq("np_deducted", rp_prev)).to_numpy()
+    out["f_cfo_sq_qoq"] = _growth(cf_sq("cfo", rp_cf), cf_sq("cfo", rp_cf_prev)).to_numpy()
+
+    # --- 7. SUE ---
+    out["f_sue"] = _sue(inc_items, oc, rp)
+
+    # --- 8. leverage ---
+    tl = bs_at("TOTAL_LIAB", rp_bs)
+    ta_bs = bs_at("TOTAL_ASSETS", rp_bs)
+    out["f_da"] = _safe_div(tl, ta_bs.where(ta_bs > 0)).to_numpy()
+    comp = bs_at("COMP_TYPE_CODE", rp_bs)
+    is_ind = (comp == 1)
+    ibd_parts = [bs_at(col, rp_bs).to_numpy() for col in IBD_COLS]
+    ibd_mat = np.vstack(ibd_parts)
+    ibd_all_nan = np.isnan(ibd_mat).all(axis=0)
+    ibd = np.nansum(ibd_mat, axis=0)
+    ibd = np.where(ibd_all_nan, np.nan, ibd)
+    ibd_s = pd.Series(ibd, index=out.index, dtype="float64").where(is_ind)
+    eq_lev = eq_bs.where(is_ind & (eq_bs > 0))
+    out["f_blev"] = _safe_div(eq_lev + ibd_s, eq_lev).to_numpy()
+    mkt_lev = mkt.where(is_ind)
+    out["f_mlev"] = _safe_div(mkt_lev + ibd_s, mkt_lev).to_numpy()
+
+    # --- 9. investment / issuance ---
+    out["f_asset_yoy"] = _growth(ta_now, ta_ly).to_numpy()
+    out["f_capex_yoy"] = _growth(ttm_capex_cf, cf_ttm("capex", rp_cf_ly)).to_numpy()
+    day_1y = (pd.Timestamp(day) - pd.DateOffset(years=1)).strftime("%Y%m%d")
+    shares_ly = _shares_asof(equity, oc, day_1y)
+    out["f_share_yoy"] = _safe_div(
+        shares_now.where(shares_now > 0) - shares_ly.where(shares_ly > 0),
+        shares_ly.where(shares_ly > 0),
+    ).to_numpy()
+
+    # --- 10. announcement clocks ---
+    ann_days, rep_days = _clocks(panels, day, oc)
+    out["f_days_since_ann"] = ann_days
+    out["f_days_since_report"] = rep_days
+
+    # --- 11. industry (SW-L1 membership + industry index EP/BP) ---
+    if industry is not None and not industry.empty:
+        ind = industry.drop_duplicates("code", keep="last").set_index("code")
+        keys = oc.to_numpy()
+        out["f_ind_code"] = ind["f_ind_code"].reindex(keys).to_numpy()
+        out["f_ind_ep"] = ind["f_ind_ep"].reindex(keys).to_numpy()
+        out["f_ind_bp"] = ind["f_ind_bp"].reindex(keys).to_numpy()
     else:
-        eq_asof = equity.loc[equity["change_date"] <= day].sort_values(["code", "change_date"])
-        eq_asof = eq_asof.drop_duplicates("code", keep="last").set_index("code")["TOT_SHARE"]
-        shares = eq_asof.reindex(out["code"])
-    shares_arr = pd.to_numeric(shares, errors="coerce").to_numpy(dtype=float)
-    mkt = close * shares_arr * 10000.0
-    out["f_mkt_cap"] = mkt
-
-    if bs1.empty:
-        eq_now = pd.Series(np.nan, index=out.index)
-        eq_ly = pd.Series(np.nan, index=out.index)
-        eq_latest = pd.Series(np.nan, index=out.index)
-    else:
-        bs_idx = bs1.set_index(["code", "rp"])["equity_parent"]
-        eq_now = bs_idx.reindex(pd.MultiIndex.from_arrays([current["code"], rp])).set_axis(out.index)
-        eq_ly = bs_idx.reindex(pd.MultiIndex.from_arrays([current["code"], rp_ly])).set_axis(out.index)
-        latest_eq = (
-            bs1.sort_values(["code", "rp"]).drop_duplicates("code", keep="last").set_index("code")[
-                "equity_parent"
-            ]
-        )
-        eq_latest = latest_eq.reindex(out["code"]).to_numpy()
-
-    np_ttm = out["f_np_parent_ttm"]
-    out["f_pe_ttm"] = _safe_div(pd.Series(mkt), np_ttm.where(np_ttm > 0)).to_numpy()
-    eq_latest_s = pd.Series(eq_latest, index=out.index, dtype="float64")
-    out["f_pb"] = _safe_div(pd.Series(mkt), eq_latest_s.where(eq_latest_s > 0)).to_numpy()
-    avg_eq = (eq_now + eq_ly) / 2.0
-    out["f_roe_ttm"] = _safe_div(np_ttm, avg_eq.where(avg_eq.abs() > EPS)).to_numpy()
+        out["f_ind_code"] = np.nan
+        out["f_ind_ep"] = np.nan
+        out["f_ind_bp"] = np.nan
 
     result = out[["code", *FEATURE_NAMES]].copy()
     result["code"] = result["code"].astype(str)
@@ -414,6 +607,9 @@ def compute_fields_asof(
     return result.sort_values("code").reset_index(drop=True)
 
 
+# --------------------------------------------------------------------------- #
+# 1d prices + IO
+# --------------------------------------------------------------------------- #
 def load_1d_prices(one_d_root: Path, day: str, symbols: set[str] | None = None) -> pd.DataFrame:
     path = one_d_root / f"sz_daily_{day}.fea"
     if not path.is_file():
@@ -485,6 +681,7 @@ def update_feature_metadata(
             "adjustment": "none",
             "source_financial": FIN_ROOT,
             "source_1d": ONE_D_ROOT,
+            "source_industry": INDUSTRY_ROOT,
             "feature_names": FEATURE_NAMES,
             "start": start,
             "end": end,
@@ -499,9 +696,10 @@ def update_feature_metadata(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Compute daily financial fields")
+    parser = argparse.ArgumentParser(description="Compute daily financial ratio fields")
     parser.add_argument("--fin-root", default=FIN_ROOT)
     parser.add_argument("--one-d-root", default=ONE_D_ROOT)
+    parser.add_argument("--industry-root", default=INDUSTRY_ROOT)
     parser.add_argument("--output-root", default=DAILY_DIR)
     dates = parser.add_mutually_exclusive_group(required=True)
     dates.add_argument("--date", help="single source day YYYYMMDD or YYYY-MM-DD")
@@ -518,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
 
     fin_root = Path(args.fin_root)
     one_d_root = Path(args.one_d_root)
+    industry_root = Path(args.industry_root)
     output_root = Path(args.output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     symbols = parse_symbols(args.symbols)
@@ -558,7 +757,8 @@ def main(argv: list[str] | None = None) -> int:
         if prices.empty:
             print(f"[skip] {day} empty 1d panel")
             continue
-        fields = compute_fields_asof(panels, day, prices)
+        industry = load_industry(industry_root, day, symbols)
+        fields = compute_fields_asof(panels, day, prices, industry)
         fields.to_feather(output_path)
         written += 1
         stock_counts.append(int(fields["code"].nunique()))

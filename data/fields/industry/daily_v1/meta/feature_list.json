@@ -1,0 +1,39 @@
+{
+  "batch": "industry/daily_v1",
+  "availability": "daily",
+  "adjustment": "none",
+  "source_industry": "/home/wzw/Quant/data/raw_data/industry/fea",
+  "source_1d": "/home/wzw/Quant/data/raw_data/1d/fea",
+  "feature_names": [
+    "ind_ret_1d",
+    "ind_ret_5d",
+    "ind_ret_20d",
+    "ind_ret_60d",
+    "ind_rs_1d",
+    "ind_rs_5d",
+    "ind_rs_20d",
+    "ind_kmid",
+    "ind_klen",
+    "ind_gap",
+    "ind_turn",
+    "ind_amt_ratio_3",
+    "ind_amt_ratio_5",
+    "ind_amt_ratio_20",
+    "ind_range",
+    "ind_ret_std_3",
+    "ind_ret_std_5",
+    "ind_ret_std_20",
+    "ind_pv",
+    "ind_corr_pv_20",
+    "ind_amt_vs_w"
+  ],
+  "date_semantics": "source_day",
+  "n_fields": 21,
+  "lookback_days": {
+    "maximum": 60
+  },
+  "start": "2020-01-02",
+  "end": "2026-09-22",
+  "n_stocks": 2896,
+  "n_days": 1631
+}

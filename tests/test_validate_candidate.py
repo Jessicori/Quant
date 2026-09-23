@@ -503,6 +503,55 @@ def test_alpha191_field_catalog_formulas_parse() -> None:
         _parse_formula(parser, formula)
 
 
+def test_cs_neutralize_residual_strips_size_exposure() -> None:
+    import torch
+    from alphagen.data.gp_operators import CSNeutralize
+
+    parser = make_gp_parser(
+        feature_enum=build_feature_enum(
+            ["f_np_yoy", "f_sue", "f_days_since_report", "f_mkt_cap"]
+        ),
+        ignore_case=True,
+        non_positive_time_deltas_allowed=False,
+    )
+    # Both functional and cs_ alias forms resolve to the same operator.
+    assert str(_parse_formula(parser, "CSNeutralize(f_np_yoy,Log(f_mkt_cap))")) == (
+        "CSNeutralize($f_np_yoy,Log($f_mkt_cap))"
+    )
+    assert str(_parse_formula(parser, "cs_neutralize(f_sue,Log(f_mkt_cap))")) == (
+        "CSNeutralize($f_sue,Log($f_mkt_cap))"
+    )
+    _parse_formula(
+        parser,
+        "CSNeutralize(Mul(f_sue,Pow(0.99342034,f_days_since_report)),Log(f_mkt_cap))",
+    )
+
+    torch.manual_seed(0)
+    days, stocks = 4, 60
+    x = torch.randn(days, stocks)
+    noise = torch.randn(days, stocks)
+    y = 3.0 + 2.0 * x + noise  # size slope 2.0 that must be removed
+    op = CSNeutralize.__new__(CSNeutralize)
+    resid = op._apply(y, x)
+    for i in range(days):
+        row, xi = resid[i], x[i]
+        assert abs(float(row.mean())) < 1e-5  # residual is de-meaned per day
+        corr_x = torch.corrcoef(torch.stack([row, xi]))[0, 1]
+        assert abs(float(corr_x)) < 1e-4  # orthogonal to size
+
+    # NaN inputs are masked; a size column without variation cannot identify
+    # the slope, so the whole cross-section becomes NaN.
+    y2, x2 = y.clone(), x.clone()
+    y2[0, 0] = float("nan")
+    x2[0, 1] = float("nan")
+    resid2 = op._apply(y2, x2)
+    assert torch.isnan(resid2[0, 0]) and torch.isnan(resid2[0, 1])
+    assert int(torch.isfinite(resid2[0]).sum()) == stocks - 2
+    x3 = x.clone()
+    x3[2, :] = 5.0
+    assert torch.isnan(op._apply(y, x3)[2]).all()
+
+
 def test_eps_constant_replace_keeps_field_names() -> None:
     assert _normalise_formula_for_parser("f_eps_sq") == "f_eps_sq"
     assert _normalise_formula_for_parser("f_eps_ttm_yoy") == "f_eps_ttm_yoy"

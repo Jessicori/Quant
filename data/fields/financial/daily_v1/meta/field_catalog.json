@@ -1,249 +1,65 @@
 {
   "batch": "financial/daily_v1",
   "adjustment": "none",
-  "formula_convention": "type=1 is YTD; type=2 is single quarter. True TTM is the sum of four consecutive single quarters. Proxy TTM (only when true TTM is missing): calendar 0101-0630 uses last-year annual type=1; 0701-1231 uses current H1 type=1 times 2 (or last-year annual if H1 is not yet announced). File date is the source trading day; no execution-day shift. YoY on TTM requires true TTM on both sides.",
-  "dropped": [
-    "profit_notice",
-    "profit_express",
-    "ytd_raw",
-    "FREE_CASH_FLOW",
-    "float_mkt_cap",
-    "ttm_qoq"
-  ],
+  "formula_convention": "All fields are ratios; currency levels never leave the panel raw. true_ttm uses the annual identity YTD(P)+YTD(prevFY)-YTD(prevFY_sameQ); for FY periods TTM=YTD(P); when the identity is missing it falls back to four consecutive single quarters; no half-year x2 proxy. Single quarter sq: Q1=YTD; else YTD(P)-YTD(prev), overridden by type=2 when present; 扣非 only via YTD diff. g(a,b)=(a-b)/|b|. Every lookup is as-of ACTUAL_ANN_DATE<=T with carry-forward of the previous report; corrections take effect only on their own announcement day. File date T is the source trading day; no execution-day shift (factor library does source-day -> T+1). Market cap M=close*TOT_SHARE(万股, CHANGE_DATE<=T)*10000, unadjusted close; M<=0 blanks all /M fields.",
+  "raw_columns": {
+    "income": ["TOT_OPERA_REV", "OPERA_REV", "LESS_OPERA_COST", "NET_PRO_EXCL_MIN_INT_INC", "NET_PRO_INCL_MIN_INT_INC", "NET_PRO_AFTER_DED_NR_GL"],
+    "cash_flow": ["NET_CASH_FLOWS_OPERA_ACT", "CASH_PAID_PUR_CONST_FIOLTA"],
+    "balance_sheet": ["COMP_TYPE_CODE", "TOTAL_ASSETS", "TOTAL_LIAB", "TOT_SHARE_EQUITY_EXCL_MIN_INT", "ST_BORROWING", "ST_BONDS_PAYABLE", "LT_LOAN", "BONDS_PAYABLE", "NONCUR_LIAB_DUE_WITHIN_1Y"],
+    "equity_structure": ["TOT_SHARE"],
+    "industry_weight": ["INDEX_CODE", "CON_CODE", "WEIGHT"],
+    "industry_daily": ["INDEX_CODE", "PE", "PB"]
+  },
+  "item_aliases": {
+    "rev": "TOT_OPERA_REV else OPERA_REV (营业总收入)",
+    "sales": "OPERA_REV (营业收入)",
+    "cogs": "LESS_OPERA_COST (营业成本)",
+    "np_parent": "NET_PRO_EXCL_MIN_INT_INC (归母净利润)",
+    "np_all": "NET_PRO_INCL_MIN_INT_INC (含少数净利润)",
+    "np_deducted": "NET_PRO_AFTER_DED_NR_GL (扣非归母)",
+    "cfo": "NET_CASH_FLOWS_OPERA_ACT (经营现金流)",
+    "capex": "CASH_PAID_PUR_CONST_FIOLTA (购建长期资产现金)",
+    "eq": "TOT_SHARE_EQUITY_EXCL_MIN_INT (归母权益)",
+    "ta": "TOTAL_ASSETS",
+    "tl": "TOTAL_LIAB",
+    "IBD": "nansum(ST_BORROWING, ST_BONDS_PAYABLE, LT_LOAN, BONDS_PAYABLE, NONCUR_LIAB_DUE_WITHIN_1Y); all-missing -> NaN"
+  },
   "fields": {
-    "f_rev_sq": {
-      "category": "level",
-      "formula": "sq(TOT_OPERA_REV) else sq(OPERA_REV)",
-      "lookback": 0,
-      "meaning": "单季营业总收入（元）。"
-    },
-    "f_rev_ttm": {
-      "category": "level",
-      "formula": "sum of 4 consecutive sq(rev), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月营业总收入；四季不全时用年报或中报×2 代理。"
-    },
-    "f_np_parent_sq": {
-      "category": "level",
-      "formula": "sq(NET_PRO_EXCL_MIN_INT_INC)",
-      "lookback": 0,
-      "meaning": "单季归母净利润（元）。"
-    },
-    "f_np_parent_ttm": {
-      "category": "level",
-      "formula": "sum of 4 consecutive sq(np_parent), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月归母净利润。"
-    },
-    "f_np_deducted_sq": {
-      "category": "level",
-      "formula": "type=1 NET_PRO_AFTER_DED_NR_GL quarter diff",
-      "lookback": 0,
-      "meaning": "单季扣非归母净利润。type=2 无此列。"
-    },
-    "f_np_deducted_ttm": {
-      "category": "level",
-      "formula": "sum of 4 consecutive sq(np_deducted), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月扣非归母净利润。"
-    },
-    "f_eps_sq": {
-      "category": "level",
-      "formula": "sq(BASIC_EPS) via type=1 diff",
-      "lookback": 0,
-      "meaning": "单季基本每股收益。"
-    },
-    "f_eps_ttm": {
-      "category": "level",
-      "formula": "sum of 4 consecutive sq(eps), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月基本每股收益。"
-    },
-    "f_ebit_sq": {
-      "category": "level",
-      "formula": "type=1 EBIT quarter diff",
-      "lookback": 0,
-      "meaning": "单季息税前利润。银行常空。"
-    },
-    "f_ebit_ttm": {
-      "category": "level",
-      "formula": "sum of 4 consecutive sq(ebit), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月 EBIT。"
-    },
-    "f_rev_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "营收 TTM 同比。代理 TTM 不参与。"
-    },
-    "f_np_parent_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "归母净利润 TTM 同比。"
-    },
-    "f_np_deducted_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "扣非 TTM 同比。"
-    },
-    "f_eps_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "EPS TTM 同比。"
-    },
-    "f_ebit_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "EBIT TTM 同比。"
-    },
-    "f_rev_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季营收同比。"
-    },
-    "f_np_parent_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季归母同比。"
-    },
-    "f_np_deducted_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季扣非同比。"
-    },
-    "f_eps_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季 EPS 同比。"
-    },
-    "f_ebit_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季 EBIT 同比。"
-    },
-    "f_rev_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季营收环比。Q1 的上一季是去年 Q4。"
-    },
-    "f_np_parent_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季归母环比。"
-    },
-    "f_np_deducted_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季扣非环比。"
-    },
-    "f_eps_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季 EPS 环比。"
-    },
-    "f_ebit_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季 EBIT 环比。"
-    },
-    "f_mkt_cap": {
-      "category": "valuation",
-      "formula": "close * TOT_SHARE * 10000",
-      "lookback": 0,
-      "meaning": "总市值（元）。股本单位万股，价格未复权。"
-    },
-    "f_pe_ttm": {
-      "category": "valuation",
-      "formula": "f_mkt_cap / f_np_parent_ttm",
-      "lookback": 4,
-      "meaning": "市盈率 TTM。利润 ≤ 0 为 NaN。"
-    },
-    "f_pb": {
-      "category": "valuation",
-      "formula": "f_mkt_cap / TOT_SHARE_EQUITY_EXCL_MIN_INT",
-      "lookback": 0,
-      "meaning": "市净率。归母权益为最新已公告时点。"
-    },
-    "f_roe_ttm": {
-      "category": "valuation",
-      "formula": "f_np_parent_ttm / ((equity_P + equity_P-1y) / 2)",
-      "lookback": 4,
-      "meaning": "净资产收益率 TTM。"
-    },
-    "f_cfo_sq": {
-      "category": "cash",
-      "formula": "sq(NET_CASH_FLOWS_OPERA_ACT)",
-      "lookback": 0,
-      "meaning": "单季经营现金流净额。"
-    },
-    "f_cfo_ttm": {
-      "category": "cash",
-      "formula": "sum of 4 consecutive sq(cfo), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月经营现金流净额。"
-    },
-    "f_fcf_sq": {
-      "category": "cash",
-      "formula": "sq(CFO) - sq(CASH_PAID_PUR_CONST_FIOLTA)",
-      "lookback": 0,
-      "meaning": "单季简易自由现金流（OCF−capex）。"
-    },
-    "f_fcf_ttm": {
-      "category": "cash",
-      "formula": "sum of 4 consecutive sq(fcf), else proxy",
-      "lookback": 4,
-      "meaning": "近 12 个月简易自由现金流。"
-    },
-    "f_cfo_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "经营现金流 TTM 同比。"
-    },
-    "f_fcf_ttm_yoy": {
-      "category": "growth",
-      "formula": "(true_ttm(P)-true_ttm(P-1y))/|true_ttm(P-1y)|",
-      "lookback": 8,
-      "meaning": "简易 FCF TTM 同比。"
-    },
-    "f_cfo_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季经营现金流同比。"
-    },
-    "f_fcf_sq_yoy": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P-1y))/|sq(P-1y)|",
-      "lookback": 4,
-      "meaning": "单季简易 FCF 同比。"
-    },
-    "f_cfo_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季经营现金流环比。"
-    },
-    "f_fcf_sq_qoq": {
-      "category": "growth",
-      "formula": "(sq(P)-sq(P_prev))/|sq(P_prev)|",
-      "lookback": 1,
-      "meaning": "单季简易 FCF 环比。"
-    }
+    "f_mkt_cap": {"category": "valuation", "formula": "close * TOT_SHARE * 10000", "meaning": "总市值（元），估值分母，非 alpha。"},
+    "f_ep": {"category": "valuation", "formula": "true_ttm(np_parent) / M", "meaning": "盈利收益率。亏损保留负值。"},
+    "f_bp": {"category": "valuation", "formula": "eq(P_bs) / M，eq>0", "meaning": "账面收益率。负净资产置空。"},
+    "f_sp": {"category": "valuation", "formula": "true_ttm(rev) / M，rev_ttm>0", "meaning": "营收收益率。"},
+    "f_cfp": {"category": "valuation", "formula": "true_ttm(cfo, P_cf) / M", "meaning": "经营现金收益率。负值保留。"},
+    "f_fcfp": {"category": "valuation", "formula": "(true_ttm(cfo,P_cf) - true_ttm(capex,P_cf)) / M", "meaning": "简易自由现金收益率。"},
+    "f_roe": {"category": "profitability", "formula": "true_ttm(np_parent) / avg(eq, P_inc)，avg>0", "meaning": "净资产收益率。avg=(eq(P)+eq(去年同期))/2。"},
+    "f_roa": {"category": "profitability", "formula": "true_ttm(np_all) / avg(ta, P_inc)，avg>0", "meaning": "总资产收益率，分子含少数。"},
+    "f_gpm": {"category": "profitability", "formula": "(true_ttm(sales)-true_ttm(cogs)) / true_ttm(sales)，sales_ttm>0", "meaning": "销售毛利率。银行无营业成本自然空。"},
+    "f_gpoa": {"category": "profitability", "formula": "(true_ttm(sales)-true_ttm(cogs)) / avg(ta)，avg>0", "meaning": "毛利/平均总资产（Novy-Marx）。"},
+    "f_ato": {"category": "profitability", "formula": "true_ttm(sales) / avg(ta)，sales_ttm>0, avg>0", "meaning": "资产周转率，用营业收入。"},
+    "f_acc": {"category": "quality", "formula": "(true_ttm(np_all)-true_ttm(cfo, P_inc)) / avg(ta)，P_inc=P_cf=P_bs", "meaning": "现金流应计，原号保留。"},
+    "f_rev_yoy": {"category": "growth", "formula": "g(true_ttm(rev,P), true_ttm(rev,yoy P))", "meaning": "营业总收入 TTM 同比。"},
+    "f_np_yoy": {"category": "growth", "formula": "g(true_ttm(np_parent,P), true_ttm(np_parent,yoy P))", "meaning": "归母净利润 TTM 同比。"},
+    "f_np_ded_yoy": {"category": "growth", "formula": "g(true_ttm(np_deducted,P), true_ttm(np_deducted,yoy P))", "meaning": "扣非 TTM 同比。"},
+    "f_cfo_yoy": {"category": "growth", "formula": "g(true_ttm(cfo,P_cf), true_ttm(cfo,yoy P_cf))", "meaning": "经营现金流 TTM 同比。"},
+    "f_rev_sq_yoy": {"category": "growth", "formula": "g(sq(rev,P), sq(rev,yoy P))", "meaning": "单季营收同比。"},
+    "f_np_sq_yoy": {"category": "growth", "formula": "g(sq(np_parent,P), sq(np_parent,yoy P))", "meaning": "单季归母同比。"},
+    "f_np_ded_sq_yoy": {"category": "growth", "formula": "g(sq(np_deducted,P), sq(np_deducted,yoy P))", "meaning": "单季扣非同比。"},
+    "f_cfo_sq_yoy": {"category": "growth", "formula": "g(sq(cfo,P_cf), sq(cfo,yoy P_cf))", "meaning": "单季经营现金流同比。"},
+    "f_rev_sq_qoq": {"category": "growth", "formula": "g(sq(rev,P), sq(rev,prev P))", "meaning": "单季营收环比。Q1 的上一季是上年年报。"},
+    "f_np_sq_qoq": {"category": "growth", "formula": "g(sq(np_parent,P), sq(np_parent,prev P))", "meaning": "单季归母环比。"},
+    "f_np_ded_sq_qoq": {"category": "growth", "formula": "g(sq(np_deducted,P), sq(np_deducted,prev P))", "meaning": "单季扣非环比。"},
+    "f_cfo_sq_qoq": {"category": "growth", "formula": "g(sq(cfo,P_cf), sq(cfo,prev P_cf))", "meaning": "单季经营现金流环比。"},
+    "f_sue": {"category": "surprise", "formula": "u(P)/std(u(P-1..P-8), ddof=1); u(q)=sq(np_parent,q)-sq(np_parent,yoy q)", "meaning": "标准化意外盈利。8 个历史意外全有限、std>eps 才有值。"},
+    "f_da": {"category": "leverage", "formula": "tl(P_bs) / ta(P_bs)，ta>0", "meaning": "资产负债率，全市场。银行系统性偏高。"},
+    "f_blev": {"category": "leverage", "formula": "(eq + IBD) / eq，COMP_TYPE_CODE=1, eq>0", "meaning": "账面杠杆，仅一般工商业。"},
+    "f_mlev": {"category": "leverage", "formula": "(M + IBD) / M，COMP_TYPE_CODE=1, M>0", "meaning": "市场杠杆，仅一般工商业。"},
+    "f_asset_yoy": {"category": "investment", "formula": "g(ta(P_bs), ta(yoy P_bs))", "meaning": "总资产同比。"},
+    "f_capex_yoy": {"category": "investment", "formula": "g(true_ttm(capex,P_cf), true_ttm(capex,yoy P_cf))", "meaning": "资本开支 TTM 同比。"},
+    "f_share_yoy": {"category": "investment", "formula": "S(T)/S(T-1y) - 1，S=TOT_SHARE(CHANGE_DATE<=日期)", "meaning": "总股本同比，跟股本变更日走。"},
+    "f_days_since_ann": {"category": "clock", "formula": "自然日(T - max ACTUAL_ANN_DATE<=T，三表并集)", "meaning": "距任意公告（含更正）的天数。公告日=0。"},
+    "f_days_since_report": {"category": "clock", "formula": "自然日(T - max{first_ann(报告期)}); first_ann=该期最小 ACTUAL_ANN_DATE", "meaning": "距上一份定期报告首发的天数，忽略更正。"},
+    "f_ind_code": {"category": "industry", "formula": "该股 CON_CODE 在 weight(T) 中权重最大的一级 INDEX_CODE 的数字部分（如 801010）；双行业取权重大者", "meaning": "申万一级行业归属，分组键（不参与数值运算）。未纳入/新股或 weight(T) 缺失 -> NaN。"},
+    "f_ind_ep": {"category": "industry", "formula": "1 / PE_ind(T)，行业指数 daily(T)，PE<=0 -> NaN", "meaning": "所属行业指数盈利收益率（∑盈利/∑市值 聚合口径）。因子层可做 f_ep - f_ind_ep。"},
+    "f_ind_bp": {"category": "industry", "formula": "1 / PB_ind(T)，行业指数 daily(T)，PB<=0 -> NaN", "meaning": "所属行业指数账面收益率。因子层可做 f_bp - f_ind_bp。"}
   }
 }

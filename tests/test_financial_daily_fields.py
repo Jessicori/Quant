@@ -38,196 +38,277 @@ def _load_batch():
 compute, field_defs = _load_batch()
 
 
-def _stmt(code, st, rp, actual, **values):
-    row = {
-        "code": code,
-        "st": str(st),
-        "rp": rp,
-        "ann": actual,
-        "actual": actual,
-    }
+def _row(code, st, rp, actual, **values):
+    row = {"code": code, "st": str(st), "rp": rp, "ann": actual, "actual": actual}
     row.update(values)
     return row
 
 
-def test_period_helpers():
+def test_period_helpers_and_field_count():
     assert field_defs.prev_period("20250630") == "20250331"
     assert field_defs.prev_period("20250331") == "20241231"
     assert field_defs.yoy_period("20250630") == "20240630"
     assert field_defs.to_field_code("000001.SZ") == "szse.000001"
     assert field_defs.to_field_code("SZSE.000333") == "szse.000333"
-    assert len(field_defs.FEATURE_NAMES) == 39
+    assert len(field_defs.FEATURE_NAMES) == 36
+    assert "f_ocf_ni" not in field_defs.FEATURE_NAMES
+    assert field_defs.FEATURE_NAMES[-3:] == ["f_ind_code", "f_ind_ep", "f_ind_bp"]
 
 
-def test_sq_ttm_yoy_and_h1_proxy():
-    code = "szse.000333"
-    # Eight consecutive quarters of revenue YTD, Q = 10,20,30,40 pattern.
-    # Q1 ytd=10, H1=30, 9M=60, FY=100 each year (sq = 10,20,30,40).
+def _income_rows(code, scale_by_year):
+    """Build type=1 and type=2 income rows. Single quarters follow 10/20/30/40 * scale."""
     rows = []
-    for year, scale in ((2023, 1.0), (2024, 1.1), (2025, 1.2)):
-        q1, h1, q3, fy = 10 * scale, 30 * scale, 60 * scale, 100 * scale
-        for rp, ytd, actual in (
-            (f"{year}0331", q1, f"{year}0430"),
-            (f"{year}0630", h1, f"{year}0831"),
-            (f"{year}0930", q3, f"{year}1031"),
-            (f"{year}1231", fy, f"{year + 1}0331"),
-        ):
-            rows.append(
-                _stmt(
-                    code,
-                    1,
-                    rp,
-                    actual,
-                    rev=ytd,
-                    np_parent=ytd / 10,
-                    np_deducted=ytd / 12,
-                    eps=ytd / 100,
-                    ebit=ytd / 8,
-                    TOT_OPERA_REV=ytd,
-                    OPERA_REV=ytd,
-                    NET_PRO_EXCL_MIN_INT_INC=ytd / 10,
-                    NET_PRO_AFTER_DED_NR_GL=ytd / 12,
-                    BASIC_EPS=ytd / 100,
-                    EBIT=ytd / 8,
-                )
-            )
-            rows.append(
-                _stmt(
-                    code,
-                    2,
-                    rp,
-                    actual,
-                    rev=ytd - (0 if rp.endswith("0331") else { "0630": 10, "0930": 30, "1231": 60 }[rp[4:]] * scale),
-                    np_parent=np.nan,
-                    np_deducted=np.nan,
-                    eps=np.nan,
-                    ebit=np.nan,
-                    TOT_OPERA_REV=np.nan,
-                    OPERA_REV=np.nan,
-                    NET_PRO_EXCL_MIN_INT_INC=np.nan,
-                    NET_PRO_AFTER_DED_NR_GL=np.nan,
-                    BASIC_EPS=np.nan,
-                    EBIT=np.nan,
-                )
-            )
-    income = pd.DataFrame(rows)
-    # Fix type=2 rev properly
-    t2 = []
-    for year, scale in ((2023, 1.0), (2024, 1.1), (2025, 1.2)):
+    for year, scale in scale_by_year.items():
         sqs = [10 * scale, 20 * scale, 30 * scale, 40 * scale]
+        ytds = np.cumsum(sqs)
         rps = [f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231"]
         anns = [f"{year}0430", f"{year}0831", f"{year}1031", f"{year + 1}0331"]
-        for rp, sq, actual in zip(rps, sqs, anns):
-            t2.append(
-                _stmt(
-                    code, 2, rp, actual,
-                    rev=sq, np_parent=sq / 10, np_deducted=np.nan, eps=np.nan, ebit=np.nan,
-                    TOT_OPERA_REV=sq, OPERA_REV=sq,
-                    NET_PRO_EXCL_MIN_INT_INC=sq / 10,
-                    NET_PRO_AFTER_DED_NR_GL=np.nan, BASIC_EPS=np.nan, EBIT=np.nan,
-                )
-            )
-    income = pd.concat(
-        [income[income["st"] == "1"], pd.DataFrame(t2)],
-        ignore_index=True,
-    )
-
-    def cash_from_income(df):
-        out = df.copy()
-        out["cfo"] = out["rev"] * 0.2
-        out["capex"] = out["rev"] * 0.05
-        out["fcf"] = out["cfo"] - out["capex"]
-        out["NET_CASH_FLOWS_OPERA_ACT"] = out["cfo"]
-        out["CASH_PAID_PUR_CONST_FIOLTA"] = out["capex"]
-        return out
-
-    cash = cash_from_income(income)
-    bs_rows = []
-    for year in (2023, 2024, 2025):
-        for rp, actual, eq in (
-            (f"{year}0331", f"{year}0430", 1000.0),
-            (f"{year}0630", f"{year}0831", 1100.0),
-            (f"{year}0930", f"{year}1031", 1200.0),
-            (f"{year}1231", f"{year + 1}0331", 1300.0),
-        ):
-            bs_rows.append(
-                _stmt(
+        for rp, ytd, sq, actual in zip(rps, ytds, sqs, anns):
+            rows.append(
+                _row(
                     code, 1, rp, actual,
-                    equity_parent=eq,
-                    TOT_SHARE_EQUITY_EXCL_MIN_INT=eq,
+                    TOT_OPERA_REV=ytd, OPERA_REV=ytd, LESS_OPERA_COST=ytd * 0.6,
+                    NET_PRO_EXCL_MIN_INT_INC=ytd / 10,
+                    NET_PRO_INCL_MIN_INT_INC=ytd / 9,
+                    NET_PRO_AFTER_DED_NR_GL=ytd / 12,
+                    rev=ytd, sales=ytd, cogs=ytd * 0.6,
+                    np_parent=ytd / 10, np_all=ytd / 9, np_deducted=ytd / 12,
                 )
             )
-    balance = pd.DataFrame(bs_rows)
-    equity = pd.DataFrame(
-        [{"code": code, "change_date": "20240101", "TOT_SHARE": 100.0}]
-    )
-    panels = {"income": income, "cash": cash, "balance": balance, "equity": equity}
+            rows.append(
+                _row(
+                    code, 2, rp, actual,
+                    TOT_OPERA_REV=sq, OPERA_REV=sq, LESS_OPERA_COST=sq * 0.6,
+                    NET_PRO_EXCL_MIN_INT_INC=sq / 10,
+                    NET_PRO_INCL_MIN_INT_INC=sq / 9,
+                    NET_PRO_AFTER_DED_NR_GL=np.nan,
+                    rev=sq, sales=sq, cogs=sq * 0.6,
+                    np_parent=sq / 10, np_all=sq / 9, np_deducted=np.nan,
+                )
+            )
+    return pd.DataFrame(rows)
+
+
+def _cash_rows(code, scale_by_year):
+    rows = []
+    for year, scale in scale_by_year.items():
+        sqs = [10 * scale, 20 * scale, 30 * scale, 40 * scale]
+        ytds = np.cumsum(sqs)
+        rps = [f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231"]
+        anns = [f"{year}0430", f"{year}0831", f"{year}1031", f"{year + 1}0331"]
+        for rp, ytd, sq, actual in zip(rps, ytds, sqs, anns):
+            rows.append(
+                _row(code, 1, rp, actual,
+                     NET_CASH_FLOWS_OPERA_ACT=ytd * 0.2, CASH_PAID_PUR_CONST_FIOLTA=ytd * 0.05,
+                     cfo=ytd * 0.2, capex=ytd * 0.05)
+            )
+            rows.append(
+                _row(code, 2, rp, actual,
+                     NET_CASH_FLOWS_OPERA_ACT=sq * 0.2, CASH_PAID_PUR_CONST_FIOLTA=sq * 0.05,
+                     cfo=sq * 0.2, capex=sq * 0.05)
+            )
+    return pd.DataFrame(rows)
+
+
+def _balance_rows(code, scale_by_year, comp="1"):
+    rows = []
+    for year in scale_by_year:
+        for i, (rp, actual) in enumerate(
+            (
+                (f"{year}0331", f"{year}0430"),
+                (f"{year}0630", f"{year}0831"),
+                (f"{year}0930", f"{year}1031"),
+                (f"{year}1231", f"{year + 1}0331"),
+            )
+        ):
+            eq = 1000.0 + 100 * i
+            rows.append(
+                _row(code, 1, rp, actual,
+                     COMP_TYPE_CODE=float(comp),
+                     TOTAL_ASSETS=eq * 2, TOTAL_LIAB=eq,
+                     TOT_SHARE_EQUITY_EXCL_MIN_INT=eq,
+                     ST_BORROWING=100.0, ST_BONDS_PAYABLE=np.nan,
+                     LT_LOAN=200.0, BONDS_PAYABLE=np.nan,
+                     NONCUR_LIAB_DUE_WITHIN_1Y=50.0)
+            )
+    return pd.DataFrame(rows)
+
+
+def _panels(code, scale_by_year, comp="1"):
+    return {
+        "income": _income_rows(code, scale_by_year),
+        "cash": _cash_rows(code, scale_by_year),
+        "balance": _balance_rows(code, scale_by_year, comp),
+        "equity": pd.DataFrame([{"code": code, "change_date": "20200101", "TOT_SHARE": 100.0}]),
+    }
+
+
+def test_ttm_annual_identity_and_growth():
+    code = "szse.000333"
+    scale = {2023: 1.0, 2024: 1.1, 2025: 1.2}
+    panels = _panels(code, scale)
     prices = pd.DataFrame({"code": [code], "close": [10.0]})
 
-    # After 2025 H1 announced: TTM ending 20250630
-    # sq = 2025Q2=24, Q1=12, 2024Q4=44, 2024Q3=33 → 113
+    # As of 20250831: latest income = 2025H1. TTM rev = Q2'25+Q1'25+Q4'24+Q3'24
     day = "20250831"
-    fields = compute.compute_fields_asof(panels, day, prices)
-    row = fields.set_index("code").loc[code]
-    assert np.isclose(row["f_rev_sq"], 24.0)
-    assert np.isclose(row["f_rev_ttm"], 113.0)
+    row = compute.compute_fields_asof(panels, day, prices).set_index("code").loc[code]
+    ttm_rev = 24 + 12 + 44 + 33  # 113
     assert np.isclose(row["f_mkt_cap"], 10.0 * 100.0 * 10000)
+    assert np.isclose(row["f_sp"], ttm_rev / (10.0 * 100.0 * 10000))
+    # single-quarter yoy / qoq on revenue
     assert np.isclose(row["f_rev_sq_yoy"], (24 - 22) / 22)
     assert np.isclose(row["f_rev_sq_qoq"], (24 - 12) / 12)
-
-    early = compute.compute_fields_asof(panels, "20200102", prices)
-    assert np.isnan(early.set_index("code").loc[code, "f_rev_ttm"])
-
-    # Drop 2025 Q1 so H1 cannot form four consecutive quarters.
-    # 20250831 → proxy = 2025 H1 YTD * 2 = 36 * 2.
-    broken = income[~income["rp"].eq("20250331")].copy()
-    panels2 = {
-        "income": broken,
-        "cash": cash_from_income(broken),
-        "balance": balance,
-        "equity": equity,
-    }
-    proxied = compute.compute_fields_asof(panels2, "20250831", prices).set_index("code").loc[code]
-    assert np.isnan(proxied["f_rev_ttm_yoy"])
-    assert np.isclose(proxied["f_rev_ttm"], 36.0 * 2)
-
-    # 20250415 still has 2024 annual as latest report; FY YTD itself is true TTM.
-    first_half = compute.compute_fields_asof(panels2, "20250415", prices).set_index("code").loc[code]
-    assert np.isclose(first_half["f_rev_ttm"], 110.0)
+    # TTM yoy: rev TTM now 113 vs one year ago (2024H1): Q2'24+Q1'24+Q4'23+Q3'23
+    ttm_rev_ly = 22 + 11 + 40 + 30  # 103
+    assert np.isclose(row["f_np_yoy"], (ttm_rev / 10 - ttm_rev_ly / 10) / abs(ttm_rev_ly / 10))
 
 
-def test_pe_nan_when_loss():
+def test_annual_identity_fills_missing_middle_quarter():
+    code = "szse.000333"
+    scale = {2023: 1.0, 2024: 1.1, 2025: 1.2, 2026: 1.3}
+    panels = _panels(code, scale)
+    prices = pd.DataFrame({"code": [code], "close": [10.0]})
+
+    # Drop 2025 Q2/Q3/Q4 single-quarter (type=2) rows and keep only YTD annual.
+    inc = panels["income"]
+    drop_mask = inc["code"].eq(code) & inc["st"].eq("2") & inc["rp"].isin(
+        ["20250630", "20250930", "20251231"]
+    )
+    panels["income"] = inc[~drop_mask].reset_index(drop=True)
+
+    # As of 20260501, latest = 2026Q1. Identity: YTD(2026Q1)+YTD(2025FY)-YTD(2025Q1)
+    day = "20260501"
+    row = compute.compute_fields_asof(panels, day, prices).set_index("code").loc[code]
+    ytd_2026q1 = 10 * 1.3
+    ytd_2025fy = np.cumsum([10 * 1.2, 20 * 1.2, 30 * 1.2, 40 * 1.2])[-1]
+    ytd_2025q1 = 10 * 1.2
+    ttm_rev = ytd_2026q1 + ytd_2025fy - ytd_2025q1
+    assert np.isclose(row["f_sp"], ttm_rev / (10.0 * 100.0 * 10000))
+
+
+def test_annual_only_gives_true_ttm():
+    code = "szse.000333"
+    scale = {2023: 1.0, 2024: 1.1}
+    panels = _panels(code, scale)
+    prices = pd.DataFrame({"code": [code], "close": [10.0]})
+    # 20250415: latest visible = 2024 annual. TTM = FY YTD.
+    row = compute.compute_fields_asof(panels, "20250415", prices).set_index("code").loc[code]
+    ytd_2024fy = np.cumsum([10 * 1.1, 20 * 1.1, 30 * 1.1, 40 * 1.1])[-1]
+    assert np.isclose(row["f_sp"], ytd_2024fy / (10.0 * 100.0 * 10000))
+    # No prior year -> ep still computable from that TTM; before any report -> NaN
+    early = compute.compute_fields_asof(panels, "20200102", prices).set_index("code").loc[code]
+    assert np.isnan(early["f_sp"])
+    assert np.isnan(early["f_days_since_ann"])
+
+
+def test_ep_keeps_loss_bp_and_da():
     code = "szse.000001"
     income = pd.DataFrame(
         [
-            _stmt(
-                code, 1, "20241231", "20250331",
-                rev=100, np_parent=-10, np_deducted=-12, eps=-0.1, ebit=-8,
-                TOT_OPERA_REV=100, OPERA_REV=100,
-                NET_PRO_EXCL_MIN_INT_INC=-10,
-                NET_PRO_AFTER_DED_NR_GL=-12, BASIC_EPS=-0.1, EBIT=-8,
-            )
+            _row(code, 1, "20241231", "20250331",
+                 TOT_OPERA_REV=100, OPERA_REV=100, LESS_OPERA_COST=60,
+                 NET_PRO_EXCL_MIN_INT_INC=-10, NET_PRO_INCL_MIN_INT_INC=-9,
+                 NET_PRO_AFTER_DED_NR_GL=-12,
+                 rev=100, sales=100, cogs=60,
+                 np_parent=-10, np_all=-9, np_deducted=-12),
         ]
     )
-    cash = income.copy()
-    cash["cfo"] = 1.0
-    cash["capex"] = 0.2
-    cash["fcf"] = 0.8
-    cash["NET_CASH_FLOWS_OPERA_ACT"] = 1.0
-    cash["CASH_PAID_PUR_CONST_FIOLTA"] = 0.2
+    cash = pd.DataFrame(
+        [
+            _row(code, 1, "20241231", "20250331",
+                 NET_CASH_FLOWS_OPERA_ACT=5, CASH_PAID_PUR_CONST_FIOLTA=1, cfo=5, capex=1),
+        ]
+    )
     balance = pd.DataFrame(
         [
-            _stmt(
-                code, 1, "20241231", "20250331",
-                equity_parent=50,
-                TOT_SHARE_EQUITY_EXCL_MIN_INT=50,
-            )
+            _row(code, 1, "20241231", "20250331",
+                 COMP_TYPE_CODE=1.0, TOTAL_ASSETS=200, TOTAL_LIAB=150,
+                 TOT_SHARE_EQUITY_EXCL_MIN_INT=50,
+                 ST_BORROWING=10, ST_BONDS_PAYABLE=np.nan, LT_LOAN=20,
+                 BONDS_PAYABLE=np.nan, NONCUR_LIAB_DUE_WITHIN_1Y=5),
         ]
     )
-    equity = pd.DataFrame([{"code": code, "change_date": "20240101", "TOT_SHARE": 10.0}])
+    equity = pd.DataFrame([{"code": code, "change_date": "20200101", "TOT_SHARE": 10.0}])
     panels = {"income": income, "cash": cash, "balance": balance, "equity": equity}
     prices = pd.DataFrame({"code": [code], "close": [5.0]})
     row = compute.compute_fields_asof(panels, "20250430", prices).set_index("code").loc[code]
-    assert np.isnan(row["f_pe_ttm"])
-    assert np.isclose(row["f_mkt_cap"], 5.0 * 10.0 * 10000)
-    assert np.isclose(row["f_pb"], (5.0 * 10.0 * 10000) / 50.0)
+
+    mkt = 5.0 * 10.0 * 10000
+    assert np.isclose(row["f_mkt_cap"], mkt)
+    # EP keeps the negative sign (loss not dropped)
+    assert np.isclose(row["f_ep"], -10 / mkt)
+    # BP from latest equity
+    assert np.isclose(row["f_bp"], 50 / mkt)
+    # Debt / assets
+    assert np.isclose(row["f_da"], 150 / 200)
+    # Market leverage: (mkt + IBD) / mkt, IBD = 10+20+5 = 35
+    assert np.isclose(row["f_mlev"], (mkt + 35) / mkt)
+
+
+def test_leverage_blank_for_non_industrial():
+    code = "szse.000001"
+    scale = {2023: 1.0, 2024: 1.1}
+    panels = _panels(code, scale, comp="4")  # bank
+    prices = pd.DataFrame({"code": [code], "close": [10.0]})
+    row = compute.compute_fields_asof(panels, "20250415", prices).set_index("code").loc[code]
+    assert np.isnan(row["f_blev"])
+    assert np.isnan(row["f_mlev"])
+    # da still computes for banks
+    assert np.isfinite(row["f_da"])
+
+
+def test_industry_columns_merge_and_default_nan():
+    code = "szse.000333"
+    scale = {2023: 1.0, 2024: 1.1}
+    panels = _panels(code, scale)
+    prices = pd.DataFrame({"code": [code], "close": [10.0]})
+
+    # Without industry -> the three columns are NaN.
+    plain = compute.compute_fields_asof(panels, "20250415", prices).set_index("code").loc[code]
+    assert np.isnan(plain["f_ind_code"])
+    assert np.isnan(plain["f_ind_ep"])
+    assert np.isnan(plain["f_ind_bp"])
+
+    # With industry -> membership + 1/PE, 1/PB broadcast onto the stock.
+    industry = pd.DataFrame(
+        {"code": [code], "f_ind_code": [801110.0], "f_ind_ep": [1 / 20.0], "f_ind_bp": [1 / 2.5]}
+    )
+    row = compute.compute_fields_asof(panels, "20250415", prices, industry).set_index("code").loc[code]
+    assert np.isclose(row["f_ind_code"], 801110.0)
+    assert np.isclose(row["f_ind_ep"], 1 / 20.0)
+    assert np.isclose(row["f_ind_bp"], 1 / 2.5)
+
+
+def test_load_industry_dual_industry_and_bad_ratio(tmp_path):
+    wdir = tmp_path / "weight"
+    ddir = tmp_path / "daily"
+    wdir.mkdir()
+    ddir.mkdir()
+    day = "20250415"
+    # 000333 sits in two L1 indices -> keep the larger weight (801110).
+    pd.DataFrame(
+        {
+            "INDEX_CODE": ["801110.SI", "801120.SI", "801780.SI"],
+            "CON_CODE": ["000333.SZ", "000333.SZ", "000001.SZ"],
+            "WEIGHT": [0.8, 0.2, 1.0],
+        }
+    ).to_parquet(wdir / f"{day}.parquet")
+    # 801780 has PE<=0 -> f_ind_ep NaN but f_ind_bp still valid.
+    pd.DataFrame(
+        {
+            "INDEX_CODE": ["801110.SI", "801120.SI", "801780.SI"],
+            "PE": [20.0, 30.0, -5.0],
+            "PB": [2.5, 3.0, 0.6],
+        }
+    ).to_parquet(ddir / f"{day}.parquet")
+
+    ind = compute.load_industry(tmp_path, day).set_index("code")
+    assert np.isclose(ind.loc["szse.000333", "f_ind_code"], 801110.0)
+    assert np.isclose(ind.loc["szse.000333", "f_ind_ep"], 1 / 20.0)
+    assert np.isnan(ind.loc["szse.000001", "f_ind_ep"])  # PE<=0
+    assert np.isclose(ind.loc["szse.000001", "f_ind_bp"], 1 / 0.6)
+
+    # Missing files -> empty frame with the right columns.
+    empty = compute.load_industry(tmp_path, "20200101")
+    assert list(empty.columns) == ["code", "f_ind_code", "f_ind_ep", "f_ind_bp"]
+    assert empty.empty

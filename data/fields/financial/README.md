@@ -24,20 +24,22 @@ data/fields/financial/
 cd /home/wzw/Quant
 
 python3 /home/wzw/Quant/data/fields/financial/scripts/update_fields.py \
-  --date 2026-04-30 \
+  --date 2026-09-30 \
   --overwrite
 ```
 
 `update_fields.py` 扫描 `daily_v*` 下的 `compute_*_fields.py`。没有 `--date` / `--start` 会直接退出，避免误跑全历史。
 
-| 参数 | 含义 |
-| --- | --- |
-| `--date` | 单源日 `YYYYMMDD` 或 `YYYY-MM-DD` |
-| `--start` / `--end` | 区间回补（交易日，对齐全 1d 文件） |
-| `--skip-existing` | 已有 fea 则跳过 |
-| `--overwrite` | 覆盖已有 fea |
-| `--panel daily_v1` | 只跑一批 |
-| `--symbols` | 冒烟：`000001.SZ,000333.SZ` |
+
+| 参数                  | 含义                            |
+| ------------------- | ----------------------------- |
+| `--date`            | 单源日 `YYYYMMDD` 或 `YYYY-MM-DD` |
+| `--start` / `--end` | 区间回补（交易日，对齐全 1d 文件）           |
+| `--skip-existing`   | 已有 fea 则跳过                    |
+| `--overwrite`       | 覆盖已有 fea                      |
+| `--panel daily_v1`  | 只跑一批                          |
+| `--symbols`         | 冒烟：`000001.SZ,000333.SZ`      |
+
 
 单批也可直接调计算脚本：
 
@@ -52,30 +54,48 @@ python3 /home/wzw/Quant/data/fields/financial/daily_v1/compute_daily_fields.py \
 python3 -m factor_library.update_daily_values --date 2026-04-30
 ```
 
+
+
 ## 输入
 
-| 来源 | 路径 | 用途 |
-| --- | --- | --- |
-| 利润表 / 资产负债 / 现金流 | `raw_data/financial/fea/{income,balance_sheet,cash_flow}/*.parquet` | type=1 YTD、type=2 单季 |
-| 股本 | `raw_data/financial/fea/equity_structure/*.parquet` | `TOT_SHARE` 万股，按 `CHANGE_DATE` |
-| 1d | `raw_data/1d/fea/sz_daily_{T}.fea` | 未复权 `close`，股票集合 |
+
+| 来源               | 路径                                                                  | 用途                             |
+| ---------------- | ------------------------------------------------------------------- | ------------------------------ |
+| 利润表 / 资产负债 / 现金流 | `raw_data/financial/fea/{income,balance_sheet,cash_flow}/*.parquet` | type=1 YTD、type=2 单季           |
+| 股本               | `raw_data/financial/fea/equity_structure/*.parquet`                 | `TOT_SHARE` 万股，按 `CHANGE_DATE` |
+| 1d               | `raw_data/1d/fea/sz_daily_{T}.fea`                                  | 未复权 `close`，股票集合               |
+| 行业               | `raw_data/industry/fea/{weight,daily}/{T}.parquet`                  | 申万一级成分权重 + 指数 `PE`/`PB`        |
+
+
+
 
 ## 列集合
 
-**daily_v1（39）**
+**daily_v1（36，比率 + 行业）** —— 货币原值只进除法，不落盘。回补默认从 2019-01-01 起。
 
-盈利水平：`f_rev_sq` `f_rev_ttm` `f_np_parent_sq` `f_np_parent_ttm` `f_np_deducted_sq` `f_np_deducted_ttm` `f_eps_sq` `f_eps_ttm` `f_ebit_sq` `f_ebit_ttm`
+估值收益率：`f_mkt_cap` `f_ep` `f_bp` `f_sp` `f_cfp` `f_fcfp`
 
-增速：`f_*_ttm_yoy`（5）`f_*_sq_yoy`（5）`f_*_sq_qoq`（5）
+盈利能力：`f_roe` `f_roa` `f_gpm` `f_gpoa` `f_ato`
 
-估值：`f_mkt_cap` `f_pe_ttm` `f_pb` `f_roe_ttm`
+盈余质量：`f_acc`
 
-现金流：`f_cfo_sq` `f_cfo_ttm` `f_fcf_sq` `f_fcf_ttm` 及对应 yoy/qoq
+成长：`f_{rev,np,np_ded,cfo}_yoy`（TTM 同比 4）`f_{rev,np,np_ded,cfo}_sq_yoy`（4）`f_{rev,np,np_ded,cfo}_sq_qoq`（4）
 
-公式见 `daily_v1/README.md` 与 `meta/field_catalog.json`。
+业绩超预期：`f_sue`
+
+杠杆：`f_da` `f_blev` `f_mlev`
+
+投资 / 股本：`f_asset_yoy` `f_capex_yoy` `f_share_yoy`
+
+公告时钟：`f_days_since_ann` `f_days_since_report`
+
+行业（申万一级）：`f_ind_code`（归属，分组键）`f_ind_ep`（1/行业PE）`f_ind_bp`（1/行业PB）
+
+TTM 用年报恒等式，不用代理 TTM。行业列取自 `raw_data/industry`（个股映射一级、双行业取权重大者），支持因子层做相对行业 / 行业中性化。公式见 `daily_v1/README.md` 与 `meta/field_catalog.json`。
 
 ## 测试
 
 ```bash
 python3 -m pytest tests/test_financial_daily_fields.py
 ```
+

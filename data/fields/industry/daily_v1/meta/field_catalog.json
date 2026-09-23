@@ -1,0 +1,141 @@
+{
+  "batch": "industry/daily_v1",
+  "adjustment": "none",
+  "formula_convention": "Industry-index OHLCV/amount are computed first on the 31 Shenwan 2021 L1 series. Lookback windows n>1 skip missing days and use remaining finite samples; n=1 (same-day K) is NaN when that day is missing. Membership uses T-day max WEIGHT (percent). File date is the source trading day; no execution-day shift.",
+  "dropped": [
+    "ind_vol_ratio_20",
+    "ind_amt_rank",
+    "ind_amt_share",
+    "industry_PE",
+    "industry_PB",
+    "stock_minus_industry_return"
+  ],
+  "fields": {
+    "ind_ret_1d": {
+      "category": "momentum",
+      "formula": "CLOSE/PRE_CLOSE-1",
+      "lookback": 1,
+      "meaning": "行业指数当日收益。"
+    },
+    "ind_ret_5d": {
+      "category": "momentum",
+      "formula": "CLOSE_T/CLOSE_{T*}-1, T*=T-5 or earliest finite close in [T-5,T-1]",
+      "lookback": 5,
+      "meaning": "约 5 个交易日收盘收益；起点缺失则窗口内跳过。"
+    },
+    "ind_ret_20d": {
+      "category": "momentum",
+      "formula": "CLOSE_T/CLOSE_{T*}-1, T*=T-20 or earliest finite close in [T-20,T-1]",
+      "lookback": 20,
+      "meaning": "约 20 个交易日收盘收益。"
+    },
+    "ind_ret_60d": {
+      "category": "momentum",
+      "formula": "CLOSE_T/CLOSE_{T*}-1, T*=T-60 or earliest finite close in [T-60,T-1]",
+      "lookback": 60,
+      "meaning": "约 60 个交易日收盘收益。"
+    },
+    "ind_rs_1d": {
+      "category": "relative_strength",
+      "formula": "ind_ret_1d - mean(ind_ret_1d across L1 with finite values)",
+      "lookback": 1,
+      "meaning": "相对 31 一级行业等权的 1 日超额。有限行业数<5 为 NaN。"
+    },
+    "ind_rs_5d": {
+      "category": "relative_strength",
+      "formula": "ind_ret_5d - mean(ind_ret_5d across L1)",
+      "lookback": 5,
+      "meaning": "5 日行业相对强弱。"
+    },
+    "ind_rs_20d": {
+      "category": "relative_strength",
+      "formula": "ind_ret_20d - mean(ind_ret_20d across L1)",
+      "lookback": 20,
+      "meaning": "20 日行业相对强弱。"
+    },
+    "ind_kmid": {
+      "category": "kline",
+      "formula": "(CLOSE-OPEN)/OPEN",
+      "lookback": 1,
+      "meaning": "行业指数日内实体。"
+    },
+    "ind_klen": {
+      "category": "kline",
+      "formula": "(HIGH-LOW)/OPEN",
+      "lookback": 1,
+      "meaning": "行业指数振幅相对开盘。"
+    },
+    "ind_gap": {
+      "category": "kline",
+      "formula": "OPEN/PRE_CLOSE-1",
+      "lookback": 1,
+      "meaning": "行业指数跳空。"
+    },
+    "ind_turn": {
+      "category": "volume",
+      "formula": "AMOUNT/(A_FLOAT_CAP*10000)",
+      "lookback": 1,
+      "meaning": "行业日换手。AMOUNT 元，A_FLOAT_CAP 万元。"
+    },
+    "ind_amt_ratio_3": {
+      "category": "volume",
+      "formula": "AMOUNT_T/Mean(AMOUNT,3)",
+      "lookback": 3,
+      "meaning": "成交额相对近 3 日均额（含当天，缺天跳过）。"
+    },
+    "ind_amt_ratio_5": {
+      "category": "volume",
+      "formula": "AMOUNT_T/Mean(AMOUNT,5)",
+      "lookback": 5,
+      "meaning": "成交额相对近 5 日均额。"
+    },
+    "ind_amt_ratio_20": {
+      "category": "volume",
+      "formula": "AMOUNT_T/Mean(AMOUNT,20)",
+      "lookback": 20,
+      "meaning": "成交额相对近 20 日均额。"
+    },
+    "ind_range": {
+      "category": "volatility",
+      "formula": "(HIGH-LOW)/PRE_CLOSE",
+      "lookback": 1,
+      "meaning": "当日振幅相对昨收。"
+    },
+    "ind_ret_std_3": {
+      "category": "volatility",
+      "formula": "Std(ind_ret_1d,3) ddof=1",
+      "lookback": 3,
+      "meaning": "近 3 日收益波动；有效样本<2 为 NaN。"
+    },
+    "ind_ret_std_5": {
+      "category": "volatility",
+      "formula": "Std(ind_ret_1d,5) ddof=1",
+      "lookback": 5,
+      "meaning": "近 5 日收益波动。"
+    },
+    "ind_ret_std_20": {
+      "category": "volatility",
+      "formula": "Std(ind_ret_1d,20) ddof=1",
+      "lookback": 20,
+      "meaning": "近 20 日收益波动。"
+    },
+    "ind_pv": {
+      "category": "price_volume",
+      "formula": "ind_ret_1d * zscore_cs(AMOUNT)",
+      "lookback": 1,
+      "meaning": "当日收益乘行业成交额截面 z-score。有限行业数<5 或 std=0 为 NaN。"
+    },
+    "ind_corr_pv_20": {
+      "category": "price_volume",
+      "formula": "Corr(ind_ret_1d, AMOUNT, 20)",
+      "lookback": 20,
+      "meaning": "该行业近 20 日收益与成交额 Pearson；缺对跳过，有效对<3 为 NaN。"
+    },
+    "ind_amt_vs_w": {
+      "category": "intra_industry",
+      "formula": "stock_amount/industry_AMOUNT - WEIGHT/100",
+      "lookback": 1,
+      "meaning": "个股成交额占所在行业成交额的比重减去指数权重（百分数/100）。同行业各股不同。"
+    }
+  }
+}
