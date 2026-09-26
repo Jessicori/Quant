@@ -429,12 +429,27 @@ def resolve_daily_universe(
     fea_root: Path,
     coverage: dict,
     logger: logging.Logger,
+    task_day: str,
+    local_path: Path,
 ) -> list[str]:
-    """Latest SZ_A plus already-backfilled names. Skip hist_code_list (slow)."""
-    with quiet_sdk():
-        latest = base.get_code_list(security_type="SZ_A") or []
-    symbols = {str(code) for code in latest if str(code).upper().endswith(".SZ")}
-    logger.info("latest SZ_A count=%d", len(symbols))
+    """Latest SZ_A plus already-backfilled names.
+
+    get_code_list is the live master and has no date. If that query returns
+    empty, use hist_code_list for the task day. One day is the same list the
+    tick pull already uses.
+    """
+    symbols: set[str] = set()
+    try:
+        with quiet_sdk():
+            latest = base.get_code_list(security_type="SZ_A") or []
+        symbols = {str(code) for code in latest if str(code).upper().endswith(".SZ")}
+        logger.info("latest SZ_A count=%d", len(symbols))
+    except Exception as exc:
+        logger.warning("code_list failed: %s", exc)
+    if not symbols:
+        logger.info("daily universe falls back to hist_code_list day=%s", task_day)
+        with quiet_sdk():
+            symbols.update(get_sz_symbols_for_period(base, task_day, task_day, local_path, logger))
     local = backfilled_codes(fea_root, coverage, "income")
     symbols.update(local)
     codes = sorted(symbols)
@@ -457,7 +472,9 @@ def resolve_codes(
     if args.symbols:
         codes = sorted({to_ad_code(s) for s in args.symbols.split(",") if s.strip()})
     elif args.mode == "daily":
-        codes = resolve_daily_universe(base, fea_root, coverage, logger)
+        codes = resolve_daily_universe(
+            base, fea_root, coverage, logger, end, local_path,
+        )
     else:
         logger.info("ad_local_data=%s", local_path)
         with quiet_sdk():

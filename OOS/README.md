@@ -95,9 +95,15 @@ factors/features/sz_314_20240101_20260831.fea
 /home/wzw/Quant/fresearch/alphagen/.venv/bin/python \
   /home/wzw/Quant/OOS/scripts/run.py ResNet_314.py
 
-# 只回测 50 万等权 top 10
+# 融合已训模型（截面 z-score + 1/N 等权），输入输出都在 OOS/model
 /home/wzw/Quant/fresearch/alphagen/.venv/bin/python \
-  /home/wzw/Quant/OOS/scripts/backtest.py ResNet_314.py
+  /home/wzw/Quant/OOS/scripts/fuse.py --models ResNet_328 XGB_328 --name ResXGB_328
+
+# 只回测 50 万等权 top 10（传 OOS/model 下的模型目录名，含融合模型）
+/home/wzw/Quant/fresearch/alphagen/.venv/bin/python \
+  /home/wzw/Quant/OOS/scripts/backtest.py ResXGB_328
 ```
 
-未传配方文件、或 `OOS/scripts/` 下没有对应 `{Name}.py` 时会退出。开跑前还需要：覆盖到 2026-08-31 的 `label_2.fea`、特征 fea，以及日历（已有 2026）。
+`fuse.py` 移植自 `mresearch/fuse.py`，融合逻辑不变：每交易日对各套分数分别做截面 z-score（skipna，std ddof=1），再 `1/N` 等权；任一侧为 NaN 则融合为 NaN。读 `OOS/model/{base}/{base}.pkl`，写 `OOS/model/{name}/{name}.pkl` 与 `fuse_meta.json`。`--models` 至少两套，`--force` 覆盖已存在的融合 pkl。
+
+`backtest.py` 的入参是 `OOS/model` 下的**模型目录名**（如 `ResNet_328`，或融合模型 `ResXGB_328`），不再要求 `OOS/scripts/{Name}.py` 配方；读 `OOS/model/{name}/{name}.pkl`，写 `OOS/results/{name}/`。目录不存在或缺打分 pkl 时会退出。`run.py` 训练仍传配方文件名。开跑前还需要：覆盖到 2026-08-31 的 `label_2.fea`、特征 fea，以及日历（已有 2026）。

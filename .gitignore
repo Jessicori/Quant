@@ -27,7 +27,9 @@ scripts/build_sz_netdisk_fea.py
 docs/tunnel.md
 
 # Market data and computed panels
-data/raw_data/
+data/raw_data/*
+!data/raw_data/update_raw.py
+!data/raw_data/README.md
 data/raw_data_new/
 data/raw_data_old/
 data/.cache/

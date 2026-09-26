@@ -137,6 +137,7 @@ def build_config(
     device: Optional[str] = None,
     devices: Optional[str] = None,
     arch: Optional[str] = None,
+    mlp_hidden: Optional[str] = None,
     smoke: bool = False,
     no_parallel: bool = False,
 ) -> Config:
@@ -155,6 +156,11 @@ def build_config(
         if p.suffix != ".fea":
             p = p.with_suffix(".fea")
         cfg.label_path = p
+    if mlp_hidden:
+        dims = [int(x) for x in mlp_hidden.split(",") if x.strip()]
+        if not dims:
+            raise ValueError(f"mlp_hidden is empty: {mlp_hidden!r}")
+        cfg.mlp_hidden = dims
     if arch:
         cfg.arch = arch.lower().strip()
     if model_name:

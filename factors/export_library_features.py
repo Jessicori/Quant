@@ -8,6 +8,7 @@
 
 单日文件名：sz_{n}_{YYYYMMDD}.fea
 区间文件名：sz_{n}_{start}_{end}.fea
+``{n}`` 是本次导出的因子个数。不传编号范围时导出全部 active 因子。
 
 Usage:
   python3 /home/wzw/Quant/factors/export_library_features.py \\
@@ -15,6 +16,14 @@ Usage:
 
   python3 /home/wzw/Quant/factors/export_library_features.py \\
     --date 2026-08-21
+
+  python3 /home/wzw/Quant/factors/export_library_features.py \\
+    --start 2022-01-01 --end 2025-12-31 \\
+    --factor-start 001 --factor-end 328
+
+  python3 /home/wzw/Quant/factors/export_library_features.py \\
+    --start 2022-01-01 --end 2025-12-31 \\
+    --factor-start 329 --factor-end 350
 """
 
 from __future__ import annotations
@@ -49,11 +58,57 @@ def normalize_date(value: str) -> str:
     return text
 
 
-def column_from_factor_id(factor_id: str) -> str:
+def factor_number(factor_id: str) -> int:
     match = _FACTOR_DIGITS_RE.search(str(factor_id))
     if match is None:
         raise ValueError(f"factor_id has no numeric id: {factor_id!r}")
-    return f"F{int(match.group(1)):03d}"
+    return int(match.group(1))
+
+
+def parse_factor_bound(value: str) -> int:
+    text = str(value).strip()
+    if not text:
+        raise ValueError(f"empty factor id bound: {value!r}")
+    return factor_number(text)
+
+
+def column_from_factor_id(factor_id: str) -> str:
+    return f"F{factor_number(factor_id):03d}"
+
+
+def filter_members_by_id_range(
+    members: list[dict[str, Any]],
+    id_start: int | None,
+    id_end: int | None,
+) -> list[dict[str, Any]]:
+    """Keep an inclusive factor-number window, or every member when unbounded."""
+    if id_start is None and id_end is None:
+        return members
+    if id_start is None or id_end is None:
+        raise ValueError("--factor-start and --factor-end must be given together")
+    if id_start > id_end:
+        raise ValueError(f"factor start {id_start} is after end {id_end}")
+
+    by_number: dict[int, dict[str, Any]] = {}
+    for item in members:
+        number = factor_number(item["factor_id"])
+        previous = by_number.get(number)
+        if previous is not None:
+            raise RuntimeError(
+                f"duplicate factor number {number}: "
+                f"{previous['factor_id']} and {item['factor_id']}"
+            )
+        by_number[number] = item
+
+    missing = [n for n in range(id_start, id_end + 1) if n not in by_number]
+    if missing:
+        shown = ", ".join(f"FL{n:06d}" for n in missing[:20])
+        suffix = "" if len(missing) <= 20 else f" ... (+{len(missing) - 20})"
+        raise RuntimeError(
+            f"active factors missing in FL{id_start:06d}-FL{id_end:06d}: "
+            f"{shown}{suffix}"
+        )
+    return [by_number[n] for n in range(id_start, id_end + 1)]
 
 
 def output_filename(n_factors: int, start: str, end: str) -> str:
@@ -85,7 +140,12 @@ def _index_frame(index: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
     return out.drop_duplicates(["date", "code"])
 
 
-def select_active_members(library: FactorLibrary) -> list[dict[str, Any]]:
+def select_active_members(
+    library: FactorLibrary,
+    *,
+    id_start: int | None = None,
+    id_end: int | None = None,
+) -> list[dict[str, Any]]:
     records = library.list_factors(status="active")
     latest: dict[str, dict[str, Any]] = {}
     for record in records:
@@ -96,10 +156,7 @@ def select_active_members(library: FactorLibrary) -> list[dict[str, Any]]:
             latest[factor_id] = record
 
     members: list[dict[str, Any]] = []
-    for factor_id in sorted(
-        latest,
-        key=lambda item: int(_FACTOR_DIGITS_RE.search(item).group(1)),  # type: ignore[union-attr]
-    ):
+    for factor_id in sorted(latest, key=factor_number):
         record = latest[factor_id]
         members.append(
             {
@@ -109,6 +166,7 @@ def select_active_members(library: FactorLibrary) -> list[dict[str, Any]]:
                 "column_name": column_from_factor_id(factor_id),
             }
         )
+    members = filter_members_by_id_range(members, id_start, id_end)
     if not members:
         raise RuntimeError("no active factors in the library")
     names = [item["column_name"] for item in members]
@@ -289,9 +347,11 @@ def export_library_features(
     end: str,
     output: Path,
     library_root: str | Path | None = None,
+    id_start: int | None = None,
+    id_end: int | None = None,
 ) -> Path:
     library = FactorLibrary(library_root)
-    members = select_active_members(library)
+    members = select_active_members(library, id_start=id_start, id_end=id_end)
     start = normalize_date(start)
     end = normalize_date(end)
     if start > end:
@@ -304,8 +364,13 @@ def export_library_features(
         if not rows.empty
         else pd.DataFrame(index=pd.MultiIndex.from_tuples([], names=["date", "code"]))
     )
+    span = (
+        f" ids=FL{id_start:06d}-FL{id_end:06d}"
+        if id_start is not None and id_end is not None
+        else ""
+    )
     print(
-        f"[export] factors={len(members)} window={start}~{end} "
+        f"[export] factors={len(members)}{span} window={start}~{end} "
         f"index_rows={len(keyed)} mode={'single-day' if single_day else 'range'}"
     )
 
@@ -402,6 +467,18 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="factor zoo root; default factor_library/factorZoo",
     )
+    parser.add_argument(
+        "--factor-start",
+        type=str,
+        default=None,
+        help="inclusive first factor number, e.g. 001 or FL000001",
+    )
+    parser.add_argument(
+        "--factor-end",
+        type=str,
+        default=None,
+        help="inclusive last factor number, e.g. 328 or FL000328",
+    )
     return parser.parse_args()
 
 
@@ -417,8 +494,20 @@ def main() -> int:
         start = normalize_date(args.start)
         end = normalize_date(args.end)
 
+    if (args.factor_start is None) != (args.factor_end is None):
+        raise SystemExit("--factor-start and --factor-end must be given together")
+    try:
+        id_start = (
+            parse_factor_bound(args.factor_start) if args.factor_start else None
+        )
+        id_end = parse_factor_bound(args.factor_end) if args.factor_end else None
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
     library = FactorLibrary(args.library_root)
-    n_factors = len(select_active_members(library))
+    n_factors = len(
+        select_active_members(library, id_start=id_start, id_end=id_end)
+    )
     output = (
         Path(args.out)
         if args.out
@@ -432,6 +521,8 @@ def main() -> int:
         end=end,
         output=output,
         library_root=args.library_root,
+        id_start=id_start,
+        id_end=id_end,
     )
     return 0
 

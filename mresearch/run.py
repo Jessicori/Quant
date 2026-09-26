@@ -73,6 +73,11 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--model-name", default=None, help="output subdir under mresearch/model")
     p.add_argument(
+        "--mlp-hidden",
+        default=None,
+        help="comma-separated MLP hidden widths, e.g. 128,64,32 (default 256,128,64)",
+    )
+    p.add_argument(
         "--devices",
         default="cuda:0,cuda:1",
         help="train GPUs, fold0-1→first, fold2-3→second (default: cuda:0,cuda:1)",
@@ -97,6 +102,7 @@ def main() -> None:
         device=args.device,
         devices=None if args.device else args.devices,
         arch=args.arch,
+        mlp_hidden=args.mlp_hidden,
         smoke=args.smoke,
         no_parallel=args.no_parallel,
     )

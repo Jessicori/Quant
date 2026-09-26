@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import sys
+from pathlib import Path
 from typing import Any
 
 import spec as oos
@@ -27,8 +28,8 @@ def _load_mresearch_py(module_name: str, filename: str) -> Any:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="OOS 50w top10 backtest 20260101–20260831")
     p.add_argument(
-        "recipe",
-        help="OOS/scripts 下的配方文件，如 ResNet_314.py（可省略 .py）",
+        "model",
+        help="OOS/model 下的模型目录名，如 ResNet_328 或融合模型 ResXGB_328",
     )
     p.add_argument(
         "--rebuild-mask",
@@ -38,18 +39,34 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def _resolve_model_name(raw: str) -> str:
+    """接受 OOS/model 下的模型目录名（容忍尾随 .py 或路径写法）。"""
+    text = str(raw).strip()
+    if not text:
+        raise SystemExit("未指定模型名。")
+    name = Path(text).name
+    if name.lower().endswith(".py"):
+        name = name[:-3]
+    model_dir = oos.MODEL_ROOT / name
+    if not model_dir.is_dir():
+        raise SystemExit(f"模型目录不存在: {model_dir}")
+    return name
+
+
 def main() -> None:
     args = parse_args()
     if args.rebuild_mask:
         raise SystemExit("OOS 使用 label/tradable_mask.fea，禁止 --rebuild-mask。")
-    recipe = oos.load_recipe(args.recipe)
-    model_name = recipe.MODEL_NAME
+    model_name = _resolve_model_name(args.model)
     oos.RESULT_ROOT.mkdir(parents=True, exist_ok=True)
     bt = _load_mresearch_py("mresearch_backtest", "backtest.py")
     oos.bind_backtest(bt)
-    # 选股/可买/零成本仍走官方 backtest_one；不画三档对比和 score-label 热力图。
+    try:
+        bt.resolve_pred_path(model_name)
+    except FileNotFoundError as exc:
+        raise SystemExit(f"打分文件缺失: {exc}")
+    # 选股/可买/零成本仍走官方 backtest_one。OOS 只有一档，不画三档净值对比。
     bt.save_nav_all_png = lambda *a, **k: None
-    bt.save_score_label_heatmap = lambda *a, **k: None
     spec = next(iter(oos.CAPITAL_SPECS.values()))
     print(
         f"[oos] backtest {model_name} {bt.TEST_START}–{bt.TEST_END} "
