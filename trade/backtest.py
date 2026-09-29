@@ -1,10 +1,10 @@
 """
 滞留调仓回测。对齐聚宽 13:00：10 槽、掉出 Top keep_n 才卖，
-空位按剩余资金/空位数从可买最高分往下买。
+空位按（卖出前现金 + 卖出名义）均分，再乘 0.99 取整手。
 
 用法:
   /home/wzw/Quant/fresearch/alphagen/.venv/bin/python \\
-    /home/wzw/Quant/trade/backtest.py --model ResNet_314
+    /home/wzw/Quant/trade/backtest.py --model ResXGB_328_22_neu
 
   ... --k-grid 10,50,100,500
   ... --board oos
@@ -66,6 +66,35 @@ def is_limit_down_price(px: float, pre_close: float, ratio: float) -> bool:
     return round_to_fen(px) - 1e-12 <= floor
 
 
+def limit_up_price(pre_close: float, ratio: float) -> float:
+    if pre_close is None or not np.isfinite(pre_close) or pre_close <= 0:
+        return float("nan")
+    if ratio is None or not np.isfinite(ratio) or ratio <= 0:
+        return float("nan")
+    raw = Decimal(str(pre_close)) * (Decimal("1") + Decimal(str(ratio)))
+    return float(raw.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def is_limit_up_price(px: float, pre_close: float, ratio: float) -> bool:
+    cap = limit_up_price(pre_close, ratio)
+    if not np.isfinite(px) or not np.isfinite(cap):
+        return False
+    return round_to_fen(px) + 1e-12 >= cap
+
+
+def ask_amount_ok(value: object, min_can_buy: float) -> bool:
+    """布尔 True/False 与金额门槛无关；金额则要求严格大于 min_can_buy。"""
+    if value is None:
+        return False
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return False
+    return bool(np.isfinite(amount) and amount > float(min_can_buy))
+
+
 def order_cost(notional: float, *, side: str, zero_cost: bool) -> float:
     if zero_cost or notional <= 0 or not np.isfinite(notional):
         return 0.0
@@ -73,6 +102,29 @@ def order_cost(notional: float, *, side: str, zero_cost: bool) -> float:
     comm = max(notional * rate, tr.MIN_COMMISSION)
     tax = notional * tr.CLOSE_TAX if side == "sell" else 0.0
     return float(comm + tax)
+
+
+def _shares_from_use(
+    cash: float,
+    use: float,
+    px: float,
+    *,
+    zero_cost: bool,
+    lot_size: int,
+) -> int:
+    """按聚宽先取 use/价 的整手，仅当名义加费用超过可用现金时再减一手。"""
+    if px is None or not np.isfinite(px) or px <= 0 or lot_size <= 0:
+        return 0
+    if use is None or not np.isfinite(use) or use <= 0 or cash <= 0:
+        return 0
+    shares = int(float(use) / px / lot_size) * lot_size
+    while shares >= lot_size:
+        notional = shares * px
+        fee = order_cost(notional, side="buy", zero_cost=zero_cost)
+        if notional + fee <= cash + 1e-9:
+            return shares
+        shares -= lot_size
+    return 0
 
 
 def max_lots(
@@ -134,11 +186,34 @@ def ranked_codes(score_row: pd.Series) -> List[str]:
     return [str(c) for c in sc.sort_values(ascending=False, kind="mergesort").index]
 
 
-def tradable_ranked(ranked: Sequence[str], can_buy_row: pd.Series) -> List[str]:
+def _cell(row: pd.Series, code: str) -> object:
+    if code not in row.index:
+        return None
+    value = row[code]
+    if value is None or (isinstance(value, (float, np.floating)) and np.isnan(value)):
+        return None
+    return value
+
+
+def tradable_ranked(
+    ranked: Sequence[str],
+    can_buy_row: pd.Series,
+    *,
+    min_can_buy: float = 0.0,
+    px_row: Optional[pd.Series] = None,
+    pre_row: Optional[pd.Series] = None,
+) -> List[str]:
+    """可买名单：卖一金额过门槛，且 13:05 未涨停。停牌 / ST 无本地面板，不做。"""
     out = []
     for code in ranked:
-        if _bool_get(can_buy_row, code):
-            out.append(code)
+        if not ask_amount_ok(_cell(can_buy_row, code), min_can_buy):
+            continue
+        if px_row is not None:
+            px = _row_get(px_row, code)
+            pre = _row_get(pre_row, code) if pre_row is not None else float("nan")
+            if not _finite(px) or is_limit_up_price(px, pre, limit_ratio(code)):
+                continue
+        out.append(code)
     return out
 
 
@@ -190,10 +265,13 @@ def backtest_sticky(
     buy_start_rank: int = tr.BUY_START_RANK,
     zero_cost: bool = False,
     lot_size: int = tr.LOT_SIZE,
+    min_can_buy: float = tr.MIN_CAN_BUY,
+    buy_cash_ratio: float = tr.BUY_CASH_RATIO,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
     """
     每天 13:00：仍在 Top keep_n 则留；掉出且能卖则卖；
-    空位从可买名单第 buy_start_rank 名起买，单只预算 = 现金 / 空位数。
+    空位从可买名单第 buy_start_rank 名起买。
+    单只预算 = (卖出前现金 + 卖出名义) / 空位数，下单金额再乘 buy_cash_ratio。
     留仓名义本金随 y 漂，不打回等权。
     """
     dates = sorted(
@@ -239,9 +317,12 @@ def backtest_sticky(
                 continue
             to_sell.append(code)
 
+        cash_before = cash
+        sell_gross = 0.0
         for code in to_sell:
             pos = positions.pop(code)
             notional = float(pos["value"])
+            sell_gross += notional
             fee = order_cost(notional, side="sell", zero_cost=zero_cost)
             cash += notional - fee
             trade_rows.append(
@@ -261,7 +342,13 @@ def backtest_sticky(
 
         still_held = list(positions.keys())
         n_buy = int(top_n) - len(still_held)
-        tradable = tradable_ranked(ranked, elig)
+        tradable = tradable_ranked(
+            ranked,
+            elig,
+            min_can_buy=min_can_buy,
+            px_row=px_row,
+            pre_row=pre_row,
+        )
         to_buy = pick_new_buys(
             tradable,
             held,
@@ -271,13 +358,15 @@ def backtest_sticky(
         if n_buy <= 0:
             to_buy = []
 
-        budget_each = (cash / len(to_buy)) if to_buy else 0.0
+        # 聚宽：value_each = (cash_before + 卖出名义) / n，use = min(value_each, 可用现金) * 0.99
+        value_each = ((cash_before + sell_gross) / len(to_buy)) if to_buy else 0.0
         n_bought = 0
         for code in to_buy:
             px = _row_get(px_row, code)
-            shares = max_lots(
+            use = min(value_each, cash) * float(buy_cash_ratio)
+            shares = _shares_from_use(
                 cash,
-                budget_each,
+                use,
                 px,
                 zero_cost=zero_cost,
                 lot_size=lot_size,
@@ -385,10 +474,12 @@ def backtest_sticky(
             "capital": capital,
             "top_n": top_n,
             "keep_n": keep_n,
-            "buy_start_rank": buy_start_rank,
-            "zero_cost": zero_cost,
-            "n_days": 0,
-        }
+        "buy_start_rank": buy_start_rank,
+        "zero_cost": zero_cost,
+        "min_can_buy": min_can_buy,
+        "buy_cash_ratio": buy_cash_ratio,
+        "n_days": 0,
+    }
         return daily, holdings, trades, turnover, metrics
 
     daily = daily.set_index("date")
@@ -408,6 +499,8 @@ def backtest_sticky(
         "keep_n": int(keep_n),
         "buy_start_rank": int(buy_start_rank),
         "zero_cost": bool(zero_cost),
+        "min_can_buy": float(min_can_buy),
+        "buy_cash_ratio": float(buy_cash_ratio),
         "lot_size": int(lot_size),
         "n_days": int(len(daily)),
         "ann_ret": ann_ret,
@@ -424,6 +517,13 @@ def backtest_sticky(
         "n_trades": int(len(trades)),
     }
     return daily, holdings, trades, turnover, metrics
+
+
+def _mask_amount_panel(mask: pd.DataFrame) -> pd.DataFrame:
+    """can_buy 金额宽表。缺失为 NaN，不把 0 当成可买。"""
+    tmp = mask[["date", "code"]].copy()
+    tmp["can_buy"] = pd.to_numeric(mask["can_buy"], errors="coerce")
+    return tmp.pivot(index="date", columns="code", values="can_buy").sort_index()
 
 
 def _load_mresearch_py(module_name: str, filename: str) -> Any:
@@ -618,8 +718,9 @@ def save_outputs(
         **metrics,
         **extra_meta,
         "note_st": (
-            "no *ST name panel; 5% seal covered by tradable_mask empty ask; "
-            "limit-down uses 13:05 open vs prev close"
+            "no name/pause panel, so JoinQuant is_st and paused checks are not applied; "
+            "buys require can_buy > min_can_buy and 13:05 price below the limit-up; "
+            "sells blocked by missing y or 13:05 limit-down"
         ),
     }
     (out_dir / "meta.json").write_text(
@@ -646,6 +747,8 @@ def run(
     capital: float = tr.CAPITAL,
     zero_cost: bool = False,
     lot_size: int = tr.LOT_SIZE,
+    min_can_buy: float = tr.MIN_CAN_BUY,
+    buy_cash_ratio: float = tr.BUY_CASH_RATIO,
 ) -> List[Path]:
     bt = _load_mresearch_py("mresearch_backtest", "backtest.py")
     cfg = bind_board(bt, board)
@@ -664,11 +767,7 @@ def run(
     mask_long = mask_long[
         (mask_long["date"] >= bt.TEST_START) & (mask_long["date"] <= bt.TEST_END)
     ]
-    can_buy = (
-        bt.mask_to_panel(mask_long)
-        .reindex(index=label.index, columns=codes)
-        .fillna(False)
-    )
+    can_buy = _mask_amount_panel(mask_long).reindex(index=label.index, columns=codes)
     dates = sorted(
         set(scores.index.astype(str))
         & set(label.index.astype(str))
@@ -687,11 +786,14 @@ def run(
         "model_root": str(cfg["model_root"]),
         "entry": "5m 13:05 open",
         "buy_start_rank": buy_start_rank,
+        "min_can_buy": min_can_buy,
+        "buy_cash_ratio": buy_cash_ratio,
     }
     for k in keep_ns:
         print(
             f"[trade] {board} {model_name} keep_n={k} top_n={top_n} "
-            f"buy_start_rank={buy_start_rank} zero_cost={zero_cost} "
+            f"buy_start_rank={buy_start_rank} min_can_buy={min_can_buy:g} "
+            f"buy_cash_ratio={buy_cash_ratio:g} zero_cost={zero_cost} "
             f"{bt.TEST_START}–{bt.TEST_END}",
             flush=True,
         )
@@ -707,6 +809,8 @@ def run(
             buy_start_rank=buy_start_rank,
             zero_cost=zero_cost,
             lot_size=lot_size,
+            min_can_buy=min_can_buy,
+            buy_cash_ratio=buy_cash_ratio,
         )
         out_dir = _result_dir(board, model_name, k)
         save_outputs(
@@ -727,18 +831,29 @@ def run(
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Sticky 13:00 backtest (JoinQuant-style)")
-    p.add_argument("--model", required=True, help="model name under board model root")
-    p.add_argument("--board", choices=("is", "oos"), default="is")
+    p.add_argument(
+        "--model",
+        required=True,
+        help="模型目录名。默认读 mresearch/model/{name}，与 mresearch/backtest.py 相同",
+    )
+    p.add_argument(
+        "--board",
+        choices=("is", "oos"),
+        default="is",
+        help="默认 is：mresearch/model，窗 20240101–20251231。oos：改读 OOS/model，窗 20260101–20260831",
+    )
     p.add_argument("--keep-n", type=int, default=tr.KEEP_N, help="drop out of Top k then sell")
     p.add_argument("--k-grid", default=None, help="comma-separated keep_n, e.g. 10,50,100,500")
     p.add_argument(
         "--buy-start-rank",
         type=int,
         default=tr.BUY_START_RANK,
-        help="1-based start on tradable list (JoinQuant BUY_START_RANK; default 1)",
+        help="JoinQuant BUY_START_RANK; 0 和 1 都从可买名单第 1 名开始，5 从第 5 名开始",
     )
     p.add_argument("--top-n", type=int, default=tr.TOP_N)
     p.add_argument("--capital", type=float, default=tr.CAPITAL)
+    p.add_argument("--min-can-buy", type=float, default=tr.MIN_CAN_BUY)
+    p.add_argument("--buy-cash-ratio", type=float, default=tr.BUY_CASH_RATIO)
     p.add_argument(
         "--zero-cost",
         action="store_true",
@@ -760,6 +875,8 @@ def main() -> None:
         capital=args.capital,
         zero_cost=args.zero_cost,
         lot_size=args.lot_size,
+        min_can_buy=args.min_can_buy,
+        buy_cash_ratio=args.buy_cash_ratio,
     )
 
 

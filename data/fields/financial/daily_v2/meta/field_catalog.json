@@ -1,0 +1,22 @@
+{
+  "batch": "financial/daily_v2",
+  "adjustment": "none",
+  "size_neutral": false,
+  "formula_convention": "Same clock as financial/daily_v1: as-of ACTUAL_ANN_DATE<=T, true TTM, single quarter, g(a,b)=(a-b)/|b|. These columns are raw ratios. Do not CSNeutralize inside this batch. Asset-turnover level and free-cash-flow yield stay in daily_v1. BP residual on ROE is a cross-sectional regression on v1 fields, not a column here.",
+  "fields": {
+    "f_npm": {"category": "profitability", "formula": "true_ttm(np_parent) / true_ttm(sales), sales_ttm>0", "meaning": "销售净利率。亏损保留负值。"},
+    "f_roe_chg": {"category": "profitability", "formula": "g(roe(P), roe(yoy P)); roe = true_ttm(np_parent)/avg(eq)", "meaning": "ROE 相对去年同期的变化，不是 ROE 水平。"},
+    "f_gpm_chg": {"category": "profitability", "formula": "g(gpm(P), gpm(yoy P))", "meaning": "毛利率相对去年同期的变化。"},
+    "f_ato_chg": {"category": "profitability", "formula": "g(ato(P), ato(yoy P)); ato = true_ttm(sales)/avg(ta)", "meaning": "资产周转率的变化。周转率水平仍在 daily_v1 的 f_ato，这里不重复。"},
+    "f_gp_yoy": {"category": "growth", "formula": "g(true_ttm(sales)-true_ttm(cogs), same at yoy P)", "meaning": "毛利润 TTM 同比。"},
+    "f_eq_yoy": {"category": "growth", "formula": "g(eq(P_bs), eq(yoy P_bs))", "meaning": "归母权益同比，用最新已公告资产负债表。"},
+    "f_da_chg": {"category": "leverage", "formula": "g(tl/ta at P_bs, tl/ta at yoy P_bs)", "meaning": "资产负债率的变化。全市场，含银行。"},
+    "f_ibd_ta": {"category": "leverage", "formula": "IBD / ta(P_bs), COMP_TYPE_CODE=1, ta>0", "meaning": "有息负债 / 总资产。仅一般工商业。"},
+    "f_nr_share": {"category": "quality", "formula": "(true_ttm(np_parent)-true_ttm(np_deducted)) / |true_ttm(np_parent)|", "meaning": "非经常损益占归母净利的比重。"},
+    "f_np_sq_yoy_acc": {"category": "growth", "formula": "sq_yoy(np_parent, P) - sq_yoy(np_parent, prev P)", "meaning": "归母单季同比的加速度。先算同比，再减上一报告期的同比。"},
+    "f_np_ded_sq_yoy_acc": {"category": "growth", "formula": "sq_yoy(np_deducted, P) - sq_yoy(np_deducted, prev P)", "meaning": "扣非单季同比的加速度。"},
+    "f_sue_rev": {"category": "surprise", "formula": "same as f_sue with sq(rev)", "meaning": "营收版标准化意外。8 个历史意外齐全且标准差>0 才有值。"},
+    "f_sue_np_ded": {"category": "surprise", "formula": "same as f_sue with sq(np_deducted)", "meaning": "扣非版标准化意外。"},
+    "f_asset_yoy_vol": {"category": "investment", "formula": "std(asset yoy at P, P-1, ..., P-7 quarters, ddof=1)", "meaning": "最近 8 个季度总资产同比的标准差。与 daily_v1 的 f_asset_yoy 同一口径，用利润表当前报告期去对资产负债表。"}
+  }
+}

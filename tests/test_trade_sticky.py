@@ -51,6 +51,7 @@ def _base(
         buy_start_rank=1,
         zero_cost=True,
         lot_size=100,
+        buy_cash_ratio=1.0,
     )
     params.update(kwargs)
     return backtest_sticky(scores, y, can_buy, prices, pre_close, **params)
@@ -265,3 +266,57 @@ def test_y_marks_kept_notional() -> None:
     assert abs(float(daily.loc["20240102", "daily_return"]) - 0.05) < 1e-9
     assert abs(float(daily.loc["20240102", "Nav"]) - 21_000) < 1e-6
     assert metrics["n_days"] == 3
+
+
+def test_min_ask_and_limit_up_block_buy() -> None:
+    scores = _panel(
+        {
+            ("20240102", "sz.000001"): 5,
+            ("20240102", "sz.000002"): 4,
+            ("20240102", "sz.000003"): 3,
+        }
+    )
+    y = pd.DataFrame(0.0, index=["20240102"], columns=CODES)
+    prices = pd.DataFrame(10.0, index=["20240102"], columns=CODES)
+    prices.loc["20240102", "sz.000001"] = 11.0  # 前收 10，主板涨停 11
+    can = pd.DataFrame(100_000.0, index=["20240102"], columns=CODES)
+    can.loc["20240102", "sz.000002"] = 50_000.0  # 门槛是严格大于
+    pre = pd.DataFrame(10.0, index=["20240102"], columns=CODES)
+    _, _, trades, _, _ = backtest_sticky(
+        scores.loc[["20240102"]],
+        y,
+        can,
+        prices,
+        pre,
+        capital=20_000,
+        top_n=2,
+        keep_n=10,
+        buy_start_rank=0,
+        zero_cost=True,
+        lot_size=100,
+        min_can_buy=50_000.0,
+        buy_cash_ratio=1.0,
+    )
+    assert list(trades.loc[trades["side"] == "buy", "code"]) == ["sz.000003"]
+
+
+def test_buy_cash_ratio_floors_lots() -> None:
+    scores = _panel({("20240102", "sz.000001"): 5, ("20240102", "sz.000002"): 4})
+    y = pd.DataFrame(0.0, index=["20240102"], columns=CODES)
+    prices = pd.DataFrame(10.0, index=["20240102"], columns=CODES)
+    _, _, trades, _, _ = backtest_sticky(
+        scores.loc[["20240102"]],
+        y,
+        pd.DataFrame(True, index=["20240102"], columns=CODES),
+        prices,
+        capital=20_000,
+        top_n=2,
+        keep_n=10,
+        buy_start_rank=0,
+        zero_cost=True,
+        lot_size=100,
+        min_can_buy=0.0,
+        buy_cash_ratio=0.99,
+    )
+    # 单只预算 1 万 × 0.99 = 9900 → 900 股
+    assert set(trades.loc[trades["side"] == "buy", "shares"]) == {900}

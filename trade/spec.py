@@ -13,9 +13,14 @@ MASK_META_PATH = MASK_PATH.parent / "tradable_mask_meta.json"
 
 CAPITAL = 500_000
 TOP_N = 10
-KEEP_N = 500
-BUY_START_RANK = 1
+KEEP_N = 300
+# 聚宽脚本写的是 0。买入公式是 max(rank - 1, 0)，0 和 1 都从可买名单第 1 名开始。
+BUY_START_RANK = 0
 LOT_SIZE = 100
+# tradable_mask.can_buy 是 11:30 卖一金额（元）。可买要求严格大于此值。
+MIN_CAN_BUY = 50_000.0
+# 聚宽 _buy_equal_lots：use = min(单只预算, 可用现金) * 0.99，再取整手。
+BUY_CASH_RATIO = 0.99
 
 OPEN_COMMISSION = 0.0001
 CLOSE_COMMISSION = 0.0001

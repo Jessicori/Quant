@@ -9,7 +9,12 @@ data/fields/financial/
 ├── README.md
 ├── scripts/
 │   └── update_fields.py
-└── daily_v1/                 # 39 列；三表 type=1/2 + 股本 + 1d 收盘
+├── daily_v1/                 # 36 列；三表 type=1/2 + 股本 + 1d 收盘
+│   ├── field_defs.py
+│   ├── compute_daily_fields.py
+│   ├── meta/
+│   └── daily/{YYYYMMDD}.fea
+└── daily_v2/                 # 14 列扩展比率，不改 v1
     ├── field_defs.py
     ├── compute_daily_fields.py
     ├── meta/
@@ -93,9 +98,13 @@ python3 -m factor_library.update_daily_values --date 2026-04-30
 
 TTM 用年报恒等式，不用代理 TTM。行业列取自 `raw_data/industry`（个股映射一级、双行业取权重大者），支持因子层做相对行业 / 行业中性化。公式见 `daily_v1/README.md` 与 `meta/field_catalog.json`。
 
+**daily_v2（14）** —— 销售净利率、ROE / 毛利率 / 资产周转的变化、毛利润同比、权益同比、资产负债率变化、有息负债率、扣非占比、单季同比加速度、营收 SUE、扣非 SUE、总资产增长波动。原始比率，不做市值中性。不重复 v1 的 `f_ato`、`f_fcfp`。公式见 `daily_v2/README.md`。
+
+只更新 v2 时加上 `--panel daily_v2`。不带 `--panel` 会连 v1 一起跑。
+
 ## 测试
 
 ```bash
-python3 -m pytest tests/test_financial_daily_fields.py
+python3 -m pytest tests/test_financial_daily_fields.py tests/test_financial_daily_v2.py
 ```
 
