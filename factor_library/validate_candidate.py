@@ -37,7 +37,7 @@ if str(ALPHAGEN_ROOT) not in sys.path:
 from alphagen.data.gp_operators import make_gp_parser  # noqa: E402
 from alphagen_qlib.fea_data import FeaStockData  # noqa: E402
 from alphagen_qlib.field_features import build_feature_enum  # noqa: E402
-from .registry import expression_hash  # noqa: E402
+from .registry import expression_hash, iter_field_batches  # noqa: E402
 
 
 RAW_DATA_TYPES = frozenset({"1d", "5m", "tick"})
@@ -518,14 +518,18 @@ def _source_frames(
             history_days=history_days,
         )
 
-    field_batch = metadata.get("field_batch")
-    if field_batch:
-        batch_root = field_root / str(field_batch)
+    try:
+        field_batches = iter_field_batches(metadata.get("field_batch"))
+    except ValueError as exc:
+        raise CandidateValidationError(str(exc)) from exc
+    for index, field_batch in enumerate(field_batches):
+        batch_root = field_root / field_batch
         field_map = _field_file_map(batch_root, availability=availability)
         field_map = _trim_to_window(
             field_map, start=start, end=end, history_days=history_days
         )
-        sources["field_batch"] = {
+        # Each batch is its own source so a shared column name fails the merge.
+        sources[f"field_batch[{index}]"] = {
             day: _read_daily_file(path) for day, path in field_map.items()
         }
 
@@ -648,7 +652,7 @@ def evaluate_factor_values(
         str((raw_root or quant_root / "data" / "raw_data").resolve()),
         str((field_root or quant_root / "data" / "fields").resolve()),
         str(metadata.get("raw_data")) if metadata.get("raw_data") else None,
-        str(metadata.get("field_batch")) if metadata.get("field_batch") else None,
+        tuple(iter_field_batches(metadata.get("field_batch"))),
         availability,
         start,
         end,

@@ -1,8 +1,8 @@
 {
   "schema_version": "5",
-  "exported_at": "2026-09-22T14:01:01+00:00",
-  "factor_count": 350,
-  "active_factor_count": 350,
+  "exported_at": "2026-09-29T08:27:06+00:00",
+  "factor_count": 361,
+  "active_factor_count": 361,
   "factor_versions": [
     {
       "record_id": "TMP-20260903-001",
@@ -13301,6 +13301,454 @@
         "validation_ic": 0.003654558292690388,
         "validation_icir": 0.20936074488627396,
         "validation_missing_rate": 0.10921775135386969
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-001",
+      "factor_id": "FL000351",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-001",
+      "parent_factor_id": null,
+      "name": "npm_mcn",
+      "meaning": "销售净利率。归母净利TTM/营业收入TTM，亏损保留负值。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_npm,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "a6fd255ca6bf263fc18768cf70326050006e9b0ec5533e187ed98808eb5ba7a5",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:08:40+00:00",
+      "promoted_at": "2026-09-29T08:09:22+00:00",
+      "created_at": "2026-09-29T08:08:40+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000351/v1.parquet",
+      "validation_ic": -0.001780538744962549,
+      "validation_icir": 0.15840144323366234,
+      "validation_missing_rate": 0.0703435119710307,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.001780538744962549,
+        "validation_icir": 0.15840144323366234,
+        "validation_missing_rate": 0.0703435119710307
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-002",
+      "factor_id": "FL000352",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-002",
+      "parent_factor_id": null,
+      "name": "roe_chg_mcn",
+      "meaning": "ROE相对去年同期的变化，不是ROE水平。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_roe_chg,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "a8ef44a5e0de63d9659ca89c0a1ebc23579bce468a8a98dcf8a6e81baa7cd593",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:10:22+00:00",
+      "promoted_at": "2026-09-29T08:11:02+00:00",
+      "created_at": "2026-09-29T08:10:22+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000352/v1.parquet",
+      "validation_ic": 0.003129098369488834,
+      "validation_icir": 0.6904617356966484,
+      "validation_missing_rate": 0.1958061256504398,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.003129098369488834,
+        "validation_icir": 0.6904617356966484,
+        "validation_missing_rate": 0.1958061256504398
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-003",
+      "factor_id": "FL000353",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-003",
+      "parent_factor_id": null,
+      "name": "gpm_chg_mcn",
+      "meaning": "毛利率相对去年同期的变化。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_gpm_chg,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "51af763c3399588aac304d7afebfe71f6ef8904f2e6c151f46d2915c2d3a6ea6",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:12:03+00:00",
+      "promoted_at": "2026-09-29T08:12:45+00:00",
+      "created_at": "2026-09-29T08:12:03+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000353/v1.parquet",
+      "validation_ic": 0.008604646542608042,
+      "validation_icir": 0.3617798753096773,
+      "validation_missing_rate": 0.1375516915370159,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.008604646542608042,
+        "validation_icir": 0.3617798753096773,
+        "validation_missing_rate": 0.1375516915370159
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-005",
+      "factor_id": "FL000354",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-005",
+      "parent_factor_id": null,
+      "name": "gp_yoy_mcn",
+      "meaning": "毛利润TTM同比。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_gp_yoy,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "85c37b8b1011b551f25b3b438b5a03fe51cbcc9d7d9873a81b95380e1de4c554",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:13:47+00:00",
+      "promoted_at": "2026-09-29T08:14:28+00:00",
+      "created_at": "2026-09-29T08:13:47+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000354/v1.parquet",
+      "validation_ic": 0.005948414906277979,
+      "validation_icir": 0.510630121754684,
+      "validation_missing_rate": 0.13670122737560716,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.005948414906277979,
+        "validation_icir": 0.510630121754684,
+        "validation_missing_rate": 0.13670122737560716
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-006",
+      "factor_id": "FL000355",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-006",
+      "parent_factor_id": null,
+      "name": "eq_yoy_mcn",
+      "meaning": "归母权益同比，用最新已公告资产负债表。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_eq_yoy,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "e342d235782efcdcce86fafe91c204275f8d1e2d08b7f05d0c99df1c28e425ff",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:15:35+00:00",
+      "promoted_at": "2026-09-29T08:16:17+00:00",
+      "created_at": "2026-09-29T08:15:35+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000355/v1.parquet",
+      "validation_ic": -0.006023316136894408,
+      "validation_icir": -0.48048181241526955,
+      "validation_missing_rate": 0.07335240275800124,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.006023316136894408,
+        "validation_icir": -0.48048181241526955,
+        "validation_missing_rate": 0.07335240275800124
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-009",
+      "factor_id": "FL000356",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-009",
+      "parent_factor_id": null,
+      "name": "nr_share_mcn",
+      "meaning": "非经常损益占归母净利的比重。比重高说明主业成色差。截面上去掉市值。预期负。",
+      "formula": "CSNeutralize(f_nr_share,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "2e05a05bcbef06900676d4497d97c1dd5812a3dd4b39cb0077a1635e368c933f",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:17:20+00:00",
+      "promoted_at": "2026-09-29T08:18:02+00:00",
+      "created_at": "2026-09-29T08:17:20+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000356/v1.parquet",
+      "validation_ic": 0.0015300848914437193,
+      "validation_icir": -0.2534189339761579,
+      "validation_missing_rate": 0.108556162638548,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.0015300848914437193,
+        "validation_icir": -0.2534189339761579,
+        "validation_missing_rate": 0.108556162638548
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-010",
+      "factor_id": "FL000357",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-010",
+      "parent_factor_id": null,
+      "name": "np_sq_yoy_acc_mcn",
+      "meaning": "归母单季同比减去上一报告期的单季同比。先算加速度再中性一次。预期正。",
+      "formula": "CSNeutralize(f_np_sq_yoy_acc,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "ae403ce158ce0a9bf623b5a571aca44517b3c6659f3b8f79d5913bda7c737dca",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:19:05+00:00",
+      "promoted_at": "2026-09-29T08:19:47+00:00",
+      "created_at": "2026-09-29T08:19:05+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000357/v1.parquet",
+      "validation_ic": -0.004356468453734653,
+      "validation_icir": -0.1645240371746569,
+      "validation_missing_rate": 0.06537766170099128,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.004356468453734653,
+        "validation_icir": -0.1645240371746569,
+        "validation_missing_rate": 0.06537766170099128
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-012",
+      "factor_id": "FL000358",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-012",
+      "parent_factor_id": null,
+      "name": "sue_rev_mcn",
+      "meaning": "营收版标准化意外，过去8期意外的标准差作分母。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_sue_rev,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "8fd25e534f50fa4cf9b3e2a30bafceb8161f645bdc663969159f69f0941adead",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:21:05+00:00",
+      "promoted_at": "2026-09-29T08:21:45+00:00",
+      "created_at": "2026-09-29T08:21:05+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000358/v1.parquet",
+      "validation_ic": -0.011300728519057725,
+      "validation_icir": -0.22279480567083523,
+      "validation_missing_rate": 0.2135843398050781,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.011300728519057725,
+        "validation_icir": -0.22279480567083523,
+        "validation_missing_rate": 0.2135843398050781
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-013",
+      "factor_id": "FL000359",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-013",
+      "parent_factor_id": null,
+      "name": "sue_np_ded_mcn",
+      "meaning": "扣非版标准化意外，过去8期意外的标准差作分母。截面上去掉市值。预期正。",
+      "formula": "CSNeutralize(f_sue_np_ded,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "e0cfc66164728a259b9542476f0bae2b143ca24e92cdef1a2d8305a4431b2566",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:22:51+00:00",
+      "promoted_at": "2026-09-29T08:23:29+00:00",
+      "created_at": "2026-09-29T08:22:51+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000359/v1.parquet",
+      "validation_ic": -0.004654884060117521,
+      "validation_icir": -0.1939536524950832,
+      "validation_missing_rate": 0.27311011769833354,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.004654884060117521,
+        "validation_icir": -0.1939536524950832,
+        "validation_missing_rate": 0.27311011769833354
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-014",
+      "factor_id": "FL000360",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-014",
+      "parent_factor_id": null,
+      "name": "asset_yoy_vol_mcn",
+      "meaning": "最近8个季度总资产同比的标准差。扩张越不稳越差。截面上去掉市值。预期负。",
+      "formula": "CSNeutralize(f_asset_yoy_vol,Log(f_mkt_cap))",
+      "source_type": "manual",
+      "expression_hash": "8c473846518b0f4459afc42a67a336cf99996ce1d9834b5159abd32c37a0e845",
+      "raw_data": null,
+      "field_batch": [
+        "financial/daily_v1",
+        "financial/daily_v2"
+      ],
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:24:36+00:00",
+      "promoted_at": "2026-09-29T08:25:14+00:00",
+      "created_at": "2026-09-29T08:24:36+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000360/v1.parquet",
+      "validation_ic": 0.015401031141320605,
+      "validation_icir": 0.20242220686102988,
+      "validation_missing_rate": 0.24105795159030283,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.015401031141320605,
+        "validation_icir": 0.20242220686102988,
+        "validation_missing_rate": 0.24105795159030283
+      },
+      "extra": {}
+    },
+    {
+      "record_id": "TMP-20260929-015",
+      "factor_id": "FL000361",
+      "version": 1,
+      "source_candidate_id": "TMP-20260929-015",
+      "parent_factor_id": null,
+      "name": "bp_roe_res",
+      "meaning": "账面市值比对ROE和对数市值的截面回归残差。用Frisch-Waugh拆成两次CSNeutralize，不再另套一层市值中性。预期正。",
+      "formula": "CSNeutralize(CSNeutralize(f_bp,f_roe),CSNeutralize(Log(f_mkt_cap),f_roe))",
+      "source_type": "manual",
+      "expression_hash": "ed694176b94a97eb54ec1bc535189ee47189d5473ed50f7bb6869926ccd9fd04",
+      "raw_data": null,
+      "field_batch": "financial/daily_v1",
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-09-29T02:14:30+00:00",
+      "validated_at": "2026-09-29T08:26:24+00:00",
+      "promoted_at": "2026-09-29T08:27:06+00:00",
+      "created_at": "2026-09-29T08:26:24+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000361/v1.parquet",
+      "validation_ic": 0.02892473360320507,
+      "validation_icir": 0.01811980823568648,
+      "validation_missing_rate": 0.12952868231045037,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.02892473360320507,
+        "validation_icir": 0.01811980823568648,
+        "validation_missing_rate": 0.12952868231045037
       },
       "extra": {}
     }

@@ -5,9 +5,10 @@
 morning  noon panels only (two commands):
          5m/morning_v1, tick/morning_v1.
 daily    all four datasets. If that day's morning fea is missing, run the
-         noon panel first, then the daily panels. That is 4, 5, or 6 commands:
-         5m/daily_v1, tick/daily_v1, financial/daily_v1, industry/daily_v1,
-         plus whichever of the two morning panels is not already on disk.
+         noon panel first, then the daily panels. That is 5, 6, or 7 commands:
+         5m/daily_v1, tick/daily_v1, financial/daily_v1, financial/daily_v2,
+         industry/daily_v1, plus whichever of the two morning panels is not
+         already on disk.
 
 --date defaults to today in Asia/Shanghai and is always forwarded, so a
 morning/daily run never falls through to a multi-year backfill. Each child
@@ -44,6 +45,7 @@ DAILY_JOBS: list[tuple[str, str, list[str]]] = [
     ("5m/daily_v1", "5m/scripts/update_fields.py", ["--panel", "daily_v1", "--overwrite"]),
     ("tick/daily_v1", "tick/scripts/update_fields.py", ["--panel", "daily_v1", "--overwrite"]),
     ("financial/daily_v1", "financial/scripts/update_fields.py", ["--panel", "daily_v1", "--overwrite"]),
+    ("financial/daily_v2", "financial/scripts/update_fields.py", ["--panel", "daily_v2", "--overwrite"]),
     ("industry/daily_v1", "industry/scripts/update_fields.py", ["--panel", "daily_v1", "--overwrite"]),
 ]
 MORNING_FEA_DIR = {
@@ -90,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "mode",
         choices=["morning", "daily"],
-        help="morning=5m/tick noon panels; daily=four datasets, morning filled in if missing",
+        help="morning=5m/tick noon panels; daily=five daily panels, morning filled in if missing",
     )
     parser.add_argument(
         "--date",

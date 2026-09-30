@@ -70,6 +70,65 @@ def _optional_text(value: Any) -> str | None:
     return text or None
 
 
+def iter_field_batches(value: Any) -> list[str]:
+    """Return field-batch paths from a string, a list, or a stored JSON list.
+
+    One batch stays a plain path. Several batches are a list of paths.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return [text]
+            if isinstance(parsed, list):
+                return _field_batch_names(parsed)
+        return [text]
+    if isinstance(value, (list, tuple)):
+        return _field_batch_names(value)
+    raise ValueError(
+        f"field_batch must be a string or a list of strings, got {type(value).__name__}"
+    )
+
+
+def _field_batch_names(items: Iterable[Any]) -> list[str]:
+    names: list[str] = []
+    for item in items:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError("field_batch entries must be non-empty strings")
+        names.append(item.strip())
+    if len(names) != len(set(names)):
+        raise ValueError("field_batch lists the same batch more than once")
+    return names
+
+
+def stored_field_batch(value: Any) -> str | None:
+    """Serialize field batches for the TEXT column. One path stays a string."""
+    names = iter_field_batches(value)
+    if not names:
+        return None
+    if len(names) == 1:
+        return names[0]
+    return json.dumps(names, ensure_ascii=False)
+
+
+def displayed_field_batch(stored: str | None) -> str | list[str] | None:
+    """Decode the TEXT column. A JSON list comes back as a list of paths."""
+    if stored is None:
+        return None
+    names = iter_field_batches(stored)
+    if not names:
+        return None
+    if len(names) == 1 and not stored.strip().startswith("["):
+        return names[0]
+    return names
+
+
 def _require_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     required = (
         "name",
@@ -92,7 +151,7 @@ def _require_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     if out["availability"] not in AVAILABILITIES:
         raise ValueError(f"unsupported availability={out['availability']!r}")
     out["raw_data"] = _optional_text(out.get("raw_data"))
-    out["field_batch"] = _optional_text(out.get("field_batch"))
+    out["field_batch"] = stored_field_batch(out.get("field_batch"))
     if out["raw_data"] is not None and out["raw_data"] not in RAW_DATA_TYPES:
         raise ValueError(f"unsupported raw_data={out['raw_data']!r}")
     if out["raw_data"] is None and out["field_batch"] is None:
@@ -171,6 +230,8 @@ class FactorRegistry:
                 item[key.removesuffix("_json")] = _unjson(item.pop(key))
         if item.get("factor_id") is not None:
             item.pop("validation_config", None)
+        if "field_batch" in item:
+            item["field_batch"] = displayed_field_batch(item.get("field_batch"))
         return item
 
     def _find_record(

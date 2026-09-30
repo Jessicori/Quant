@@ -353,6 +353,88 @@ def test_missing_index_falls_back_to_full_rebuild(tmp_path: Path) -> None:
     assert set(index.loc[index["date"] == "20210105", "code"]) == {"sz.000003"}
 
 
+def test_daily_update_reads_every_field_batch(tmp_path: Path) -> None:
+    library = FactorLibrary(tmp_path / "factorZoo")
+    candidate_id = "TMP-TEST-MULTI"
+    registered = library.register_candidate(
+        {
+            "name": "npm-plus-cap",
+            "formula": "f_npm+f_mkt_cap",
+            "source_type": "manual",
+            "raw_data": None,
+            "field_batch": ["financial/daily_v1", "financial/daily_v2"],
+            "availability": "daily",
+            "label_definition": {"name": "label_3", "path": "label/label_3.fea"},
+        },
+        candidate_id=candidate_id,
+    )
+    assert registered["field_batch"] == ["financial/daily_v1", "financial/daily_v2"]
+    library.record_validation(candidate_id, metrics={}, config={}, passed=True)
+    active = library.promote_candidate(
+        candidate_id,
+        "FLTESTMULTI",
+        pd.DataFrame({"date": ["20210104"], "code": ["sz.000001"], "value": [1.0]}),
+    )
+    assert library.list_factors(status="active")[0]["field_batch"] == [
+        "financial/daily_v1",
+        "financial/daily_v2",
+    ]
+
+    def _write(batch: str, column: str, value: float) -> None:
+        directory = tmp_path / "data" / "fields" / batch / "daily"
+        directory.mkdir(parents=True)
+        pd.DataFrame({"code": ["sz.000001"], column: [value]}).to_feather(
+            directory / "20210104.fea"
+        )
+
+    _write("financial/daily_v2", "f_npm", 4.0)
+    report = update_daily_values(
+        "2021-01-05",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+    assert report["counts"]["skipped_incomplete_data"] == 1
+    assert any(
+        "daily_v1" in path
+        for path in report["results"][0]["missing_paths"]
+    )
+
+    _write("financial/daily_v1", "f_mkt_cap", 10.0)
+    report = update_daily_values(
+        "2021-01-05",
+        library_root=library.root,
+        calendar_path=_write_calendar(tmp_path),
+        quant_root=tmp_path,
+    )
+    assert report["counts"]["updated"] == 1
+    values = library.read_values(
+        factor_ids=[active["factor_id"]],
+        versions=[active["version"]],
+        availability="daily",
+        start="20210105",
+        end="20210105",
+    )
+    assert values["value"].tolist() == [14.0]
+
+
+def test_single_field_batch_stays_a_string(tmp_path: Path) -> None:
+    library = FactorLibrary(tmp_path / "factorZoo")
+    registered = library.register_candidate(
+        {
+            "name": "bp",
+            "formula": "f_bp",
+            "source_type": "manual",
+            "raw_data": None,
+            "field_batch": "financial/daily_v1",
+            "availability": "daily",
+            "label_definition": {"name": "label_3", "path": "label/label_3.fea"},
+        },
+        candidate_id="TMP-TEST-ONE",
+    )
+    assert registered["field_batch"] == "financial/daily_v1"
+
+
 def test_incremental_index_upsert_does_not_scan_full_history(
     tmp_path: Path, monkeypatch
 ) -> None:

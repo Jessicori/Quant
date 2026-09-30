@@ -38,6 +38,7 @@ def test_daily_adds_missing_morning_panels(tmp_path, monkeypatch):
         "5m/daily_v1",
         "tick/daily_v1",
         "financial/daily_v1",
+        "financial/daily_v2",
         "industry/daily_v1",
     ]
 
@@ -48,6 +49,7 @@ def test_daily_adds_missing_morning_panels(tmp_path, monkeypatch):
         "5m/daily_v1",
         "tick/daily_v1",
         "financial/daily_v1",
+        "financial/daily_v2",
         "industry/daily_v1",
     ]
 

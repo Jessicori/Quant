@@ -11,6 +11,7 @@ from factor_library.validate_candidate import (
     apply_direction_adjustment,
     compute_monthly_metrics,
     discover_tmp_candidates,
+    evaluate_factor_values,
     has_complete_validation,
     run_validation,
     validate_tmp_candidates,
@@ -550,6 +551,80 @@ def test_cs_neutralize_residual_strips_size_exposure() -> None:
     x3 = x.clone()
     x3[2, :] = 5.0
     assert torch.isnan(op._apply(y, x3)[2]).all()
+
+
+def _write_field_day(
+    root: Path,
+    batch: str,
+    day: str,
+    frame: pd.DataFrame,
+) -> None:
+    directory = root / "data" / "fields" / batch / "daily"
+    directory.mkdir(parents=True, exist_ok=True)
+    frame.to_feather(directory / f"{day}.fea")
+
+
+def test_multiple_field_batches_are_merged(tmp_path: Path) -> None:
+    day = "20210104"
+    _write_field_day(
+        tmp_path,
+        "financial/daily_v1",
+        day,
+        pd.DataFrame({"code": ["sz.000001"], "f_mkt_cap": [10.0]}),
+    )
+    _write_field_day(
+        tmp_path,
+        "financial/daily_v2",
+        day,
+        pd.DataFrame({"code": ["sz.000001"], "f_npm": [4.0]}),
+    )
+    values = evaluate_factor_values(
+        {
+            "formula": "f_npm+f_mkt_cap",
+            "raw_data": None,
+            "field_batch": ["financial/daily_v1", "financial/daily_v2"],
+            "availability": "daily",
+            "validation_config": {
+                "validation_start": day,
+                "validation_end": day,
+            },
+        },
+        quant_root=tmp_path,
+        window_start=day,
+        window_end=day,
+        daily_execution_date="20210105",
+    )
+    row = values[values["source_available"]].iloc[0]
+    assert row["date"] == "20210105"
+    assert row["code"] == "sz.000001"
+    assert np.isclose(row["value"], 14.0)
+
+
+def test_overlapping_field_batch_columns_raise(tmp_path: Path) -> None:
+    day = "20210104"
+    shared = pd.DataFrame({"code": ["sz.000001"], "f_npm": [1.0]})
+    _write_field_day(tmp_path, "financial/daily_v1", day, shared)
+    _write_field_day(tmp_path, "financial/daily_v2", day, shared.copy())
+    with np.testing.assert_raises_regex(
+        CandidateValidationError,
+        "duplicate factor fields across sources on 20210104: f_npm",
+    ):
+        evaluate_factor_values(
+            {
+                "formula": "f_npm",
+                "raw_data": None,
+                "field_batch": ["financial/daily_v1", "financial/daily_v2"],
+                "availability": "daily",
+                "validation_config": {
+                    "validation_start": day,
+                    "validation_end": day,
+                },
+            },
+            quant_root=tmp_path,
+            window_start=day,
+            window_end=day,
+            daily_execution_date="20210105",
+        )
 
 
 def test_eps_constant_replace_keeps_field_names() -> None:

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from .library import FactorLibrary
+from .registry import iter_field_batches
 from .validate_candidate import CandidateValidationError, evaluate_factor_values
 
 
@@ -108,10 +109,9 @@ def _required_source_paths(
             required.append(
                 raw_root / "adj_factor" / "fea" / f"sz_daily_{source_tag}.fea"
             )
-    field_batch = record.get("field_batch")
-    if field_batch:
+    for field_batch in iter_field_batches(record.get("field_batch")):
         required.append(
-            field_root / str(field_batch) / availability / f"{source_tag}.fea"
+            field_root / field_batch / availability / f"{source_tag}.fea"
         )
     return required
 
