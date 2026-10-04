@@ -10,6 +10,8 @@ from typing import Iterable, Sequence
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .paths import resolve_library_root
@@ -42,6 +44,105 @@ def _normalize_date(value: object) -> str:
     return pd.Timestamp(value).strftime("%Y%m%d")
 
 
+def _normalize_dates(values: pd.Series) -> pd.Series:
+    """Vectorized form of :func:`_normalize_date` for a column."""
+    if len(values) == 0:
+        return pd.Series([], dtype=object, index=values.index)
+    if values.isna().any():
+        raise ValueError("date cannot be null")
+    if pd.api.types.is_datetime64_any_dtype(values):
+        return values.dt.strftime("%Y%m%d")
+    if pd.api.types.is_integer_dtype(values):
+        as_int = values.to_numpy(dtype="int64", copy=False)
+        if int(as_int.min()) >= 19000000 and int(as_int.max()) <= 21000000:
+            return pd.Series(as_int.astype(str), index=values.index)
+        return pd.Series([_normalize_date(value) for value in values], index=values.index)
+    if pd.api.types.is_object_dtype(values) or pd.api.types.is_string_dtype(values):
+        text = values.astype("string").str.strip()
+        if bool(text.str.fullmatch(r"\d{8}").all()):
+            return text.astype(object)
+        return pd.Series([_normalize_date(value) for value in values], index=values.index)
+    return pd.Series([_normalize_date(value) for value in values], index=values.index)
+
+
+def _combine_chunks(column: pa.Array | pa.ChunkedArray) -> pa.Array:
+    if isinstance(column, pa.ChunkedArray):
+        return column.combine_chunks()
+    return column
+
+
+def _normalize_dates_arrow(column: pa.Array | pa.ChunkedArray) -> pa.Array:
+    """Normalize a parquet date column to ``YYYYMMDD`` strings."""
+    column = _combine_chunks(column)
+    if pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
+        text = pc.cast(column, pa.string())
+        if pc.any(pc.is_null(text)).as_py():
+            raise ValueError("date cannot be null")
+        trimmed = pc.utf8_trim_whitespace(text)
+        if pc.all(pc.match_substring_regex(trimmed, "^[0-9]{8}$")).as_py():
+            return trimmed
+    return pa.array(_normalize_dates(column.to_pandas()))
+
+
+def _codes_arrow(column: pa.Array | pa.ChunkedArray) -> pa.Array:
+    """Match ``Series.astype(str)`` for a parquet code column."""
+    column = _combine_chunks(column)
+    if pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
+        text = pc.cast(column, pa.string())
+        if not pc.any(pc.is_null(text)).as_py():
+            return text
+    return pa.array(column.to_pandas().astype(str))
+
+
+def _ids_for(values: pa.Array, vocab: pa.Array | None) -> tuple[pa.Array, pa.Array]:
+    """Map values to stable integer ids, extending ``vocab`` with new entries."""
+    if vocab is None or len(vocab) == 0:
+        vocab = pc.unique(values)
+        idx = pc.index_in(values, value_set=vocab)
+    else:
+        idx = pc.index_in(values, value_set=vocab)
+        if pc.any(pc.is_null(idx)).as_py():
+            extra = pc.unique(values.filter(pc.is_null(idx)))
+            vocab = pa.concat_arrays([vocab, extra])
+            idx = pc.index_in(values, value_set=vocab)
+    if pc.any(pc.is_null(idx)).as_py():
+        raise RuntimeError("failed to assign date/code ids")
+    return idx, vocab
+
+
+def _union_packed(seen: pa.Array | None, packed: pa.Array) -> pa.Array:
+    """Union int64 pair keys. ``packed`` may contain duplicates."""
+    if seen is None or len(seen) == 0:
+        return pc.unique(packed)
+    new_mask = pc.invert(pc.is_in(packed, value_set=seen))
+    if not pc.any(new_mask).as_py():
+        return seen
+    new_keys = pc.unique(packed.filter(new_mask))
+    if len(new_keys) == 0:
+        return seen
+    return pa.concat_arrays([seen, new_keys])
+
+
+def _pairs_from_packed(
+    seen: pa.Array | None,
+    date_vocab: pa.Array | None,
+    code_vocab: pa.Array | None,
+) -> pd.DataFrame:
+    if seen is None or len(seen) == 0:
+        return pd.DataFrame(columns=["date", "code"])
+    date_ids = pc.cast(pc.shift_right(seen, 32), pa.int64())
+    code_ids = pc.cast(
+        pc.bit_wise_and(seen, pa.scalar(0xFFFFFFFF, type=pa.int64())),
+        pa.int64(),
+    )
+    return pa.table(
+        {
+            "date": pc.take(date_vocab, date_ids),
+            "code": pc.take(code_vocab, code_ids),
+        }
+    ).to_pandas()
+
+
 def _as_date_code_rows(frame: pd.DataFrame) -> pd.DataFrame:
     """Unique ``(date, code)`` pairs for the canonical index."""
     if frame is None or frame.empty:
@@ -50,7 +151,7 @@ def _as_date_code_rows(frame: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"value frame missing columns: {sorted(missing)}")
     out = frame[["date", "code"]].copy()
-    out["date"] = [_normalize_date(value) for value in out["date"]]
+    out["date"] = _normalize_dates(out["date"])
     out["code"] = out["code"].astype(str)
     return out.drop_duplicates(["date", "code"], ignore_index=True)
 
@@ -77,7 +178,7 @@ def _normalize_frame(
         out["version"] = int(version)
     if "factor_id" not in out or "version" not in out:
         raise ValueError("value frame requires factor_id and version")
-    out["date"] = [_normalize_date(value) for value in out["date"]]
+    out["date"] = _normalize_dates(out["date"])
     out["code"] = out["code"].astype(str)
     out["factor_id"] = out["factor_id"].astype(str)
     out["version"] = out["version"].astype(int)
@@ -127,7 +228,7 @@ class ParquetValueStore:
         if missing:
             raise ValueError(f"index frame missing columns: {sorted(missing)}")
         out = rows.copy()
-        out["date"] = [_normalize_date(value) for value in out["date"]]
+        out["date"] = _normalize_dates(out["date"])
         out["code"] = out["code"].astype(str)
         if out.duplicated(["date", "code"]).any():
             raise ValueError("canonical index contains duplicate date/code rows")
@@ -154,19 +255,31 @@ class ParquetValueStore:
         """
         if availability not in AVAILABILITIES:
             raise ValueError(f"unsupported availability={availability!r}")
-        rows = pd.DataFrame(columns=["date", "code"])
+        seen: pa.Array | None = None
+        date_vocab: pa.Array | None = None
+        code_vocab: pa.Array | None = None
         paths = list(self._base_paths(None, None, availability))
         paths.extend(self._update_paths(availability, None, None))
         for path in paths:
             if not path.exists():
                 continue
-            chunk = pd.read_parquet(path, columns=["date", "code"])
-            if chunk.empty:
+            table = pq.ParquetFile(path).read(columns=["date", "code"])
+            if table.num_rows == 0:
                 continue
-            rows = pd.concat(
-                [rows, _as_date_code_rows(chunk)],
-                ignore_index=True,
-            ).drop_duplicates(["date", "code"])
+            dates = _normalize_dates_arrow(table.column("date"))
+            codes = _codes_arrow(table.column("code"))
+            date_ids, date_vocab = _ids_for(dates, date_vocab)
+            code_ids, code_vocab = _ids_for(codes, code_vocab)
+            packed = pc.bit_wise_or(
+                pc.shift_left(pc.cast(date_ids, pa.int64()), 32),
+                pc.bit_wise_and(
+                    pc.cast(code_ids, pa.int64()),
+                    pa.scalar(0xFFFFFFFF, type=pa.int64()),
+                ),
+            )
+            seen = _union_packed(seen, packed)
+            del table, dates, codes, date_ids, code_ids, packed
+        rows = _pairs_from_packed(seen, date_vocab, code_vocab)
         return self.write_index(rows, availability, overwrite=True)
 
     def _paths_for_date(self, date: str, availability: str) -> tuple[str, list[Path]]:
@@ -200,7 +313,7 @@ class ParquetValueStore:
         if not frames:
             return pd.DataFrame(columns=["date", "code"])
         rows = pd.concat(frames, ignore_index=True)
-        rows["date"] = [_normalize_date(value) for value in rows["date"]]
+        rows["date"] = _normalize_dates(rows["date"])
         rows["code"] = rows["code"].astype(str)
         return rows[["date", "code"]].drop_duplicates().reset_index(drop=True)
 
@@ -223,7 +336,7 @@ class ParquetValueStore:
             return self.rebuild_index(availability)
         existing = self.read_index(availability)[["date", "code"]]
         combined = pd.concat([existing, new_rows], ignore_index=True)
-        combined["date"] = [_normalize_date(value) for value in combined["date"]]
+        combined["date"] = _normalize_dates(combined["date"])
         combined["code"] = combined["code"].astype(str)
         combined = combined.drop_duplicates(["date", "code"])
         return self.write_index(combined, availability, overwrite=True)
@@ -438,7 +551,7 @@ class ParquetValueStore:
                 columns=["date", "code", "factor_id", "version", "value", "available_at"]
             )
         out = pd.concat(frames, ignore_index=True)
-        out["date"] = [_normalize_date(value) for value in out["date"]]
+        out["date"] = _normalize_dates(out["date"])
         out["code"] = out["code"].astype(str)
         if start is not None:
             out = out[out["date"] >= _normalize_date(start)]
@@ -508,7 +621,7 @@ class ParquetValueStore:
         if not frames:
             return {}
         values = pd.concat(frames, ignore_index=True)
-        values["date"] = [_normalize_date(value) for value in values["date"]]
+        values["date"] = _normalize_dates(values["date"])
         values["code"] = values["code"].astype(str)
         values["factor_id"] = values["factor_id"].astype(str)
         values["version"] = values["version"].astype(int)
@@ -537,22 +650,19 @@ class ParquetValueStore:
                 continue
             update_frames = self._read_paths(paths)
             all_updates = pd.concat(update_frames, ignore_index=True)
-            groups = all_updates.groupby(["factor_id", "version"], sort=False)
-            for (factor_id, version), _ in groups:
-                existing = self.read_values(
-                    factor_ids=[str(factor_id)],
-                    versions=[int(version)],
-                    availability=avail,
+            del update_frames
+            grouped = all_updates.groupby(["factor_id", "version"], sort=False)
+            for (factor_id, version), group in grouped:
+                base_frames = self._read_paths(
+                    self._base_paths([str(factor_id)], [int(version)], avail)
                 )
-                merged = pd.concat([existing, all_updates[
-                    (all_updates["factor_id"] == factor_id)
-                    & (all_updates["version"] == version)
-                ]], ignore_index=True)
-                merged = (
-                    merged.drop_duplicates(list(KEY_COLUMNS), keep="last")
-                    .sort_values(list(KEY_COLUMNS))
-                    .reset_index(drop=True)
-                )
+                # Base paths are sorted. Group rows keep update-file order.
+                # keep="last" is the same winner as read_values().
+                merged = pd.concat([*base_frames, group], ignore_index=True)
+                del base_frames
+                merged["date"] = _normalize_dates(merged["date"])
+                merged["code"] = merged["code"].astype(str)
+                merged = merged.drop_duplicates(list(KEY_COLUMNS), keep="last")
                 self.write_base(
                     str(factor_id),
                     int(version),
@@ -560,6 +670,8 @@ class ParquetValueStore:
                     avail,
                     overwrite=True,
                 )
+                del merged
+            del all_updates, grouped
             for path in paths:
                 path.unlink(missing_ok=True)
                 try:

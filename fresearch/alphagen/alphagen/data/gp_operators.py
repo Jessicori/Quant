@@ -48,6 +48,8 @@ from alphagen.data.expression import (
     _DTimeOrInt,
     _into_expr,
     _into_delta_time,
+    _rolling_mean_skip_nan,
+    _rolling_std_skip_nan,
 )
 from alphagen.utils.maybe import Maybe, none, some
 
@@ -403,6 +405,491 @@ class CSNeutralize(BinaryOperator):
         return torch.where(ok, resid, torch.full_like(y, float("nan")))
 
 
+class NanMean(RollingOperator):
+    """Mean of every finite observation. NaN only when the window has none.
+
+    ``Mean`` returns NaN once missing values exceed half the window. Huatai
+    turnover averages the remaining tradable days, so this operator keeps
+    going as long as one finite point remains.
+    """
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        valid = torch.isfinite(operand)
+        count = valid.sum(dim=-1)
+        filled = torch.where(valid, operand, torch.zeros_like(operand))
+        mean = filled.sum(dim=-1) / count.clamp(min=1).to(dtype=operand.dtype)
+        return torch.where(count > 0, mean, torch.full_like(mean, float("nan")))
+
+
+class TsExpTurnWmean(PairRollingOperator):
+    """Turnover-weighted average of returns with Huatai exponential decay.
+
+    Weight on a day is ``turn * exp(-age / (4 * N))``, where ``age`` is the
+    trading-day distance from the window end (0 on the last day) and
+    ``N = window / 21``. Non-finite turnover or return is left out. The result
+    is a weighted average, so the level of turnover does not rescale it.
+    """
+
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        window = lhs.shape[-1]
+        months = window / 21.0
+        age = torch.arange(
+            window - 1, -1, -1, device=lhs.device, dtype=lhs.dtype
+        )
+        decay = torch.exp(-age / (4.0 * months))
+        weight = rhs * decay
+        valid = torch.isfinite(lhs) & torch.isfinite(weight) & (weight > 0)
+        weight = torch.where(valid, weight, torch.zeros_like(weight))
+        ret = torch.where(valid, lhs, torch.zeros_like(lhs))
+        denom = weight.sum(dim=-1)
+        numer = (weight * ret).sum(dim=-1)
+        out = numer / denom.clamp(min=1e-12)
+        return torch.where(denom > 0, out, torch.full_like(out, float("nan")))
+
+
+class CorrSkip(PairRollingOperator):
+    """Pearson correlation after dropping non-finite pairs.
+
+    Needs at least half the window and at least 3 finite pairs. ``Corr``
+    turns the whole window into NaN as soon as one pair is missing.
+    """
+
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        valid = torch.isfinite(lhs) & torch.isfinite(rhs)
+        count = valid.sum(dim=-1)
+        filled_x = torch.where(valid, lhs, torch.zeros_like(lhs))
+        filled_y = torch.where(valid, rhs, torch.zeros_like(rhs))
+        denom = count.clamp(min=1).to(dtype=lhs.dtype)
+        mean_x = filled_x.sum(dim=-1) / denom
+        mean_y = filled_y.sum(dim=-1) / denom
+        dx = torch.where(valid, lhs - mean_x.unsqueeze(-1), torch.zeros_like(lhs))
+        dy = torch.where(valid, rhs - mean_y.unsqueeze(-1), torch.zeros_like(rhs))
+        cov = (dx * dy).sum(dim=-1)
+        var_x = (dx * dx).sum(dim=-1)
+        var_y = (dy * dy).sum(dim=-1)
+        corr = cov / torch.sqrt((var_x * var_y).clamp(min=0))
+        min_count = max(3, (lhs.shape[-1] + 1) // 2)
+        ok = (count >= min_count) & (var_x > 0) & (var_y > 0)
+        return torch.where(ok, corr, torch.full_like(corr, float("nan")))
+
+
+class SumLowAmp(PairRollingOperator):
+    """Sum returns on the lower-amplitude half of the valid days.
+
+    A day counts only when both series are finite. The result is NaN unless
+    the window has more than ``min_valid`` such days. Those days are ordered
+    by amplitude ascending; the low half is ``valid_count // 2`` days. Ties
+    follow ``argsort``. Invalid days sort after every finite amplitude.
+    """
+
+    min_valid = 100
+
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        valid = torch.isfinite(lhs) & torch.isfinite(rhs)
+        count = valid.sum(dim=-1)
+        amplitude = torch.where(valid, rhs, torch.full_like(rhs, float("inf")))
+        order = amplitude.argsort(dim=-1)
+        sorted_ret = torch.gather(lhs, -1, order)
+        half = count // 2
+        positions = torch.arange(lhs.shape[-1], device=lhs.device)
+        take = positions < half.unsqueeze(-1)
+        picked = torch.where(take, sorted_ret, torch.zeros_like(sorted_ret))
+        picked = torch.nan_to_num(picked, nan=0.0)
+        total = picked.sum(dim=-1)
+        ok = count > self.min_valid
+        return torch.where(ok, total, torch.full_like(total, float("nan")))
+
+
+def _nan_like(values: Tensor) -> Tensor:
+    return torch.full_like(values, float("nan"))
+
+
+def _cs_mean(values: Tensor) -> Tensor:
+    """Mean across stocks (dim 1), skipping non-finite values."""
+    valid = torch.isfinite(values)
+    count = valid.sum(dim=1, keepdim=True)
+    filled = torch.where(valid, values, torch.zeros_like(values))
+    mean = filled.sum(dim=1, keepdim=True) / count.clamp(min=1).to(dtype=values.dtype)
+    return torch.where(count > 0, mean, _nan_like(mean))
+
+
+def _cs_median(values: Tensor) -> Tensor:
+    """Median across stocks. An even count averages the two central values."""
+    valid = torch.isfinite(values)
+    count = valid.sum(dim=1)
+    filled = torch.where(valid, values, torch.full_like(values, float("inf")))
+    ordered = filled.sort(dim=1).values
+    size = values.shape[1]
+    lower_i = ((count - 1).clamp(min=0) // 2).clamp(max=max(size - 1, 0))
+    upper_i = (count // 2).clamp(min=0, max=max(size - 1, 0))
+    lower = ordered.gather(1, lower_i.unsqueeze(1))
+    upper = ordered.gather(1, upper_i.unsqueeze(1))
+    median = (lower + upper) / 2
+    return torch.where(count.unsqueeze(1) > 0, median, _nan_like(median))
+
+
+def _price_ratio(numerator: Tensor, denominator: Tensor) -> Tensor:
+    ok = torch.isfinite(numerator) & torch.isfinite(denominator) & (denominator > 0)
+    ratio = torch.where(ok, numerator / denominator - 1.0, torch.zeros_like(numerator))
+    return torch.where(ok, ratio, _nan_like(numerator))
+
+
+def _vol_flip(series: Tensor) -> Tensor:
+    """Flip a window mean when its std is below the cross-sectional mean."""
+    mean = _rolling_mean_skip_nan(series)
+    std = _rolling_std_skip_nan(series)
+    center = _cs_mean(std)
+    coin = torch.isfinite(std) & torch.isfinite(center) & (std < center)
+    flipped = torch.where(coin, -mean, mean)
+    ok = torch.isfinite(mean) & torch.isfinite(std) & torch.isfinite(center)
+    return torch.where(ok, flipped, _nan_like(mean))
+
+
+def _turn_flip(series: Tensor, delta: Tensor) -> Tensor:
+    """Flip each day whose turnover change is below the cross-sectional mean."""
+    center = _cs_mean(delta)
+    coin = torch.isfinite(delta) & torch.isfinite(center) & (delta < center)
+    flipped = torch.where(coin, -series, series)
+    valid = torch.isfinite(series) & torch.isfinite(delta) & torch.isfinite(center)
+    flipped = torch.where(valid, flipped, _nan_like(series))
+    return _rolling_mean_skip_nan(flipped)
+
+
+def _pair_mean(left: Tensor, right: Tensor) -> Tensor:
+    ok = torch.isfinite(left) & torch.isfinite(right)
+    return torch.where(ok, 0.5 * (left + right), _nan_like(left))
+
+
+def team_coin_window(open_: Tensor, close: Tensor, turn: Tensor) -> Tensor:
+    """Team-coin factor on panels shaped (days, stocks, lookback).
+
+    ``lookback`` is the 21-day return window plus two extra days, so the first
+    overnight observation can see the turnover change from two days earlier.
+    """
+    window = open_.shape[-1] - 2
+    if window < 2:
+        raise ValueError("team_coin_window needs at least 4 aligned days")
+    ret_cc = _price_ratio(close[..., 1:], close[..., :-1])[..., -window:]
+    ret_oc = _price_ratio(close[..., -window:], open_[..., -window:])
+    ret_co = _price_ratio(open_[..., -window:], close[..., -window - 1 : -1])
+    delta = turn[..., 1:] - turn[..., :-1]
+    delta_now = delta[..., -window:]
+    delta_prev = delta[..., -window - 1 : -1]
+    overnight = (ret_co - _cs_mean(ret_co)).abs()
+    overnight = torch.where(
+        torch.isfinite(ret_co) & torch.isfinite(_cs_mean(ret_co)),
+        overnight,
+        _nan_like(overnight),
+    )
+    turn_distance = (delta_prev - _cs_mean(delta_prev)).abs()
+    turn_distance = torch.where(
+        torch.isfinite(delta_prev) & torch.isfinite(_cs_mean(delta_prev)),
+        turn_distance,
+        _nan_like(turn_distance),
+    )
+    interday = _pair_mean(_vol_flip(ret_cc), _turn_flip(ret_cc, delta_now))
+    intraday = _pair_mean(_vol_flip(ret_oc), _turn_flip(ret_oc, delta_now))
+    overnight_fix = _pair_mean(_vol_flip(overnight), _turn_flip(overnight, turn_distance))
+    parts = (interday + intraday + overnight_fix) / 3.0
+    ok = torch.isfinite(interday) & torch.isfinite(intraday) & torch.isfinite(overnight_fix)
+    return torch.where(ok, parts, _nan_like(parts))
+
+
+def cgo_window(vwap: Tensor, close: Tensor, turn: Tensor) -> Tensor:
+    """Capital-gains overhang. The last day of each window is today and is unused.
+
+    History is the preceding days. Turnover above 0.99 is capped. A missing
+    turnover day adds no weight and does not decay older weights. The result
+    is empty when fewer than half of those history days have a price and a
+    turnover.
+    """
+    price = vwap[..., :-1].double()
+    traded = turn[..., :-1].double()
+    yesterday = close[..., -2].double()
+    history = price.shape[-1]
+    capped = torch.where(torch.isfinite(traded), traded.clamp(max=0.99), _nan_like(traded))
+    retained = torch.where(torch.isfinite(capped), 1.0 - capped, torch.ones_like(capped))
+    survival = torch.ones_like(retained)
+    if history > 1:
+        flipped = retained.flip(-1).cumprod(-1).flip(-1)
+        survival[..., :-1] = flipped[..., 1:]
+    usable = torch.isfinite(capped) & (capped > 0) & torch.isfinite(price) & (price > 0)
+    weight = torch.where(usable, capped * survival, torch.zeros_like(capped))
+    counted = torch.isfinite(capped) & torch.isfinite(price) & (price > 0)
+    count = counted.sum(dim=-1)
+    denom = weight.sum(dim=-1)
+    reference = (weight * torch.where(usable, price, torch.zeros_like(price))).sum(dim=-1)
+    reference = reference / denom.clamp(min=1e-18)
+    cgo = (yesterday - reference) / reference
+    ok = (
+        (count * 2 >= history)
+        & (denom > 0)
+        & torch.isfinite(yesterday)
+        & (yesterday > 0)
+        & torch.isfinite(reference)
+        & (reference > 0)
+    )
+    out = torch.where(ok, cgo, _nan_like(cgo))
+    return out.to(dtype=vwap.dtype)
+
+
+def str_window(returns: Tensor) -> Tensor:
+    """Salience-theory return. Weights use θ=0.1 and δ=0.7.
+
+    The market return is the cross-sectional median. Tied salience shares one
+    competition rank. Covariance is the sample covariance over finite days,
+    and the window is empty when missing days exceed half of it.
+    """
+    center = _cs_median(returns)
+    gap = (returns - center).abs()
+    sigma = gap / (returns.abs() + center.abs() + 0.1)
+    finite = torch.isfinite(returns) & torch.isfinite(center) & torch.isfinite(sigma)
+    sigma = torch.where(finite, sigma, torch.full_like(sigma, -float("inf")))
+    order = sigma.argsort(dim=-1, descending=True)
+    ordered = sigma.gather(-1, order)
+    width = returns.shape[-1]
+    positions = torch.arange(1, width + 1, device=returns.device)
+    rank = positions.view(*([1] * (returns.ndim - 1)), width).expand_as(ordered).clone()
+    for index in range(1, width):
+        same = ordered[..., index] >= ordered[..., index - 1]
+        rank[..., index] = torch.where(same, rank[..., index - 1], rank[..., index])
+    salience_rank = torch.empty_like(rank)
+    salience_rank.scatter_(-1, order, rank)
+    exponent = (salience_rank - 1).to(dtype=returns.dtype)
+    raw = torch.pow(returns.new_tensor(0.7), exponent)
+    weight = torch.where(finite, raw, torch.zeros_like(raw))
+    weight = weight / weight.sum(dim=-1, keepdim=True).clamp(min=1e-12)
+    valid, count, sparse_ok = _str_finite_mask(finite)
+    denom = count.clamp(min=1).to(dtype=returns.dtype)
+    mean_w = (weight * valid).sum(dim=-1) / denom
+    mean_r = (torch.where(valid, returns, torch.zeros_like(returns))).sum(dim=-1) / denom
+    dw = torch.where(valid, weight - mean_w.unsqueeze(-1), torch.zeros_like(weight))
+    dr = torch.where(valid, returns - mean_r.unsqueeze(-1), torch.zeros_like(returns))
+    cov = (dw * dr).sum(dim=-1) / (count - 1).clamp(min=1).to(dtype=returns.dtype)
+    ok = sparse_ok & (count >= 2)
+    return torch.where(ok, cov, _nan_like(cov))
+
+
+def _str_finite_mask(finite: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    window = int(finite.shape[-1])
+    count = finite.sum(dim=-1)
+    missing = count.new_full(count.shape, window) - count
+    sparse_ok = missing <= (window + 1) // 2
+    return finite, count, sparse_ok
+
+
+def ivol_window(returns: Tensor, cap: Tensor, book: Tensor, *, min_obs: int = 15) -> Tensor:
+    """Std of residuals from a daily SZ-universe FF3 regression.
+
+    MKT is the cap-weighted return. SMB and HML split the day's finite names
+    at the median. A name with a missing cap or book stays out of the factors
+    that day but can still be regressed. Fewer than ``min_obs`` finite days
+    leaves the result empty.
+    """
+    returns64 = returns.double()
+    cap64 = cap.double()
+    book64 = book.double()
+    tradable = (
+        torch.isfinite(returns64)
+        & torch.isfinite(cap64)
+        & (cap64 > 0)
+        & torch.isfinite(book64)
+    )
+    cap_w = torch.where(tradable, cap64, torch.zeros_like(cap64))
+    weighted = torch.where(tradable, cap64 * returns64, torch.zeros_like(returns64))
+    cap_sum = cap_w.sum(dim=1)
+    market = weighted.sum(dim=1) / cap_sum.clamp(min=1e-18)
+    market = torch.where(cap_sum > 0, market, _nan_like(market))
+    cap_med = _cs_median(torch.where(tradable, cap64, _nan_like(cap64)))
+    book_med = _cs_median(torch.where(tradable, book64, _nan_like(book64)))
+
+    def _leg(mask: Tensor) -> Tensor:
+        count = mask.sum(dim=1)
+        total = torch.where(mask, returns64, torch.zeros_like(returns64)).sum(dim=1)
+        out = total / count.clamp(min=1).to(dtype=returns64.dtype)
+        return torch.where(count > 0, out, _nan_like(out))
+
+    smb = _leg(tradable & (cap64 < cap_med)) - _leg(tradable & (cap64 > cap_med))
+    hml = _leg(tradable & (book64 > book_med)) - _leg(tradable & (book64 < book_med))
+    factors_ok = torch.isfinite(market) & torch.isfinite(smb) & torch.isfinite(hml)
+    usable = torch.isfinite(returns64) & factors_ok.unsqueeze(1)
+    ones = torch.ones_like(market)
+    design = torch.stack([ones, market, smb, hml], dim=-1)
+    mask = usable.to(dtype=returns64.dtype).unsqueeze(-1)
+    masked_design = design.unsqueeze(1) * mask
+    xtx = torch.einsum("lswa,lswb->lsab", masked_design, masked_design)
+    xty = torch.einsum(
+        "lswa,lsw->lsa",
+        masked_design,
+        torch.where(usable, returns64, torch.zeros_like(returns64)),
+    )
+    count = usable.sum(dim=-1)
+    identified = count >= 2
+    eye = torch.eye(4, device=xtx.device, dtype=xtx.dtype).expand_as(xtx)
+    xtx = torch.where(identified.unsqueeze(-1).unsqueeze(-1), xtx, eye)
+    xty = torch.where(identified.unsqueeze(-1), xty, torch.zeros_like(xty))
+    beta = _solve_xtx(xtx, xty)
+    fitted = torch.einsum("lwa,lsa->lsw", design, beta)
+    resid = torch.where(usable, returns64 - fitted, torch.zeros_like(returns64))
+    variance = (resid * resid).sum(dim=-1) / (count - 1).clamp(min=1).to(dtype=returns64.dtype)
+    std = variance.sqrt()
+    ok = identified & (count >= min_obs) & torch.isfinite(std)
+    return torch.where(ok, std, _nan_like(std)).to(dtype=returns.dtype)
+
+
+def _solve_xtx(xtx: Tensor, xty: Tensor) -> Tensor:
+    pieces = []
+    step = 32
+    for start in range(0, xtx.shape[0], step):
+        solution = torch.linalg.lstsq(
+            xtx[start : start + step],
+            xty[start : start + step].unsqueeze(-1),
+        ).solution
+        pieces.append(solution.squeeze(-1))
+    return torch.cat(pieces, dim=0) if pieces else xty
+
+
+class _WindowedOperator(Operator):
+    """Expression plus a trailing window. ``_delta_time`` is the loaded history."""
+
+    last_arg_is_delta_time = True
+
+    def __init__(self, *operands: Expression, window: int, history: int) -> None:
+        self._operands = operands
+        self._window = window
+        self._delta_time = history
+
+    @classmethod
+    def category_type(cls):
+        return cls
+
+    @classmethod
+    def validate_parameters(cls, *args) -> Maybe[str]:
+        return cls._check_arity(*args).or_else(
+            lambda: cls._check_exprs_featured(list(args[:-1]))
+        ).or_else(lambda: cls._check_delta_time(args[-1]))
+
+    def _load(self, data, period: slice) -> list[Tensor]:
+        start = period.start - self._delta_time + 1
+        stop = period.stop
+        loaded = []
+        for operand in self._operands:
+            values = operand.evaluate(data, slice(start, stop))
+            loaded.append(values.unfold(0, self._delta_time, 1))
+        return loaded
+
+    @property
+    def operands(self):
+        return (*self._operands, DeltaTime(self._window))
+
+    @property
+    def is_featured(self):
+        return any(operand.is_featured for operand in self._operands)
+
+
+class ProdExUp(PairRollingOperator):
+    """Product of 1+return on days that are not limit-up, minus 1.
+
+    A day counts only when the return is finite and the flag is 0. The result
+    is empty when those days are fewer than half the window.
+    """
+
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        include = torch.isfinite(lhs) & torch.isfinite(rhs) & (rhs == 0)
+        growth = torch.where(include, 1.0 + lhs, torch.ones_like(lhs))
+        product = growth.prod(dim=-1) - 1.0
+        count = include.sum(dim=-1)
+        ok = count * 2 >= lhs.shape[-1]
+        return torch.where(ok, product, _nan_like(product))
+
+
+class TeamCoin(_WindowedOperator):
+    """Equal weight of the corrected interday, intraday and overnight reversals.
+
+    The caller passes the 21-day window. Evaluation loads two extra days so
+    overnight turnover distance can use t-2.
+    """
+
+    def __init__(self, open_, close, turn, delta_time: _DTimeOrInt) -> None:
+        window = _into_delta_time(delta_time)._delta_time
+        super().__init__(
+            _into_expr(open_),
+            _into_expr(close),
+            _into_expr(turn),
+            window=window,
+            history=window + 2,
+        )
+
+    @classmethod
+    def n_args(cls) -> int:
+        return 4
+
+    def evaluate(self, data, period: slice = slice(0, 1)) -> Tensor:
+        open_, close, turn = self._load(data, period)
+        return team_coin_window(open_, close, turn)
+
+
+class Str(RollingOperator):
+    """Covariance of salience weights and daily returns. See ``str_window``."""
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        return str_window(operand)
+
+
+class Cgo(_WindowedOperator):
+    """100-day turnover-decay reference price. Today is loaded and then dropped."""
+
+    def __init__(self, vwap, close, turn, delta_time: _DTimeOrInt) -> None:
+        window = _into_delta_time(delta_time)._delta_time
+        super().__init__(
+            _into_expr(vwap),
+            _into_expr(close),
+            _into_expr(turn),
+            window=window,
+            history=window + 1,
+        )
+
+    @classmethod
+    def n_args(cls) -> int:
+        return 4
+
+    def evaluate(self, data, period: slice = slice(0, 1)) -> Tensor:
+        vwap, close, turn = self._load(data, period)
+        return cgo_window(vwap, close, turn)
+
+
+class Ivol(_WindowedOperator):
+    """21-day residual volatility against cap-weighted MKT, SMB and HML."""
+
+    def __init__(self, returns, cap, book, delta_time: _DTimeOrInt) -> None:
+        window = _into_delta_time(delta_time)._delta_time
+        super().__init__(
+            _into_expr(returns),
+            _into_expr(cap),
+            _into_expr(book),
+            window=window,
+            history=window,
+        )
+
+    @classmethod
+    def n_args(cls) -> int:
+        return 4
+
+    def evaluate(self, data, period: slice = slice(0, 1)) -> Tensor:
+        returns, cap, book = self._load(data, period)
+        return ivol_window(returns, cap, book)
+
+
+class Utd(RollingOperator):
+    """Std of a series divided by its mean. Empty unless the mean is positive."""
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        std = _rolling_std_skip_nan(operand)
+        mean = _rolling_mean_skip_nan(operand)
+        ok = torch.isfinite(std) & torch.isfinite(mean) & (mean > 0)
+        return torch.where(ok, std / mean, _nan_like(std))
+
+
 # ---------------------------------------------------------------------------
 # Registry: operators + aliases for ExpressionParser
 # ---------------------------------------------------------------------------
@@ -414,6 +901,8 @@ GP_EXTRA_OPERATORS: List[Type[Operator]] = [
     TsReturn, TsMeanReturn, TsDecayLinear, TsDiffAbsSum, TsRank,
     TsQuantile, TsQua,
     TsRankCorr, TsRegBeta, TsRegRes, TsRankRegBeta, TsRankRegRes,
+    NanMean, TsExpTurnWmean, CorrSkip, SumLowAmp,
+    ProdExUp, TeamCoin, Str, Cgo, Ivol, Utd,
 ]
 
 # Full set used by GP mining + downstream parse of GP formulas

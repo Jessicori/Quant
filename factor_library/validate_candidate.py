@@ -210,6 +210,63 @@ def _parse_formula(parser: Any, formula: str) -> Any:
             ) from converted
 
 
+_LOOKBACK_FEATURES = (
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+    "vwap",
+    "ret_1d",
+    "turn",
+    "turn_x",
+    "ret_1d_td",
+    "amp_td",
+    "report_ret_2d",
+    "up_limit",
+    "turnvol_5m",
+    "f_mkt_cap",
+    "f_bp",
+)
+
+
+def _expression_lookback(expr: Any) -> int:
+    best = 0
+    delta = getattr(expr, "_delta_time", None)
+    if isinstance(delta, int):
+        best = delta
+    for operand in getattr(expr, "operands", ()) or ():
+        best = max(best, _expression_lookback(operand))
+    return best
+
+
+def formula_lookback_days(formula: str) -> int:
+    """Trading days of history a formula needs before its first output day.
+
+    ``report_ret_2d`` has no rolling window, but the last announcement may sit
+    months before the validation start, so it still asks for two years of prices.
+    """
+    from .pv_fields import formula_tokens
+
+    tokens = formula_tokens(formula)
+    features = build_feature_enum(_LOOKBACK_FEATURES)
+    parser = make_gp_parser(
+        feature_enum=features,
+        ignore_case=True,
+        non_positive_time_deltas_allowed=False,
+    )
+    try:
+        expression = _parse_formula(parser, formula)
+    except CandidateValidationError:
+        detected = 0
+    else:
+        detected = _expression_lookback(expression)
+    if "report_ret_2d" in tokens:
+        detected = max(detected, 504)
+    return detected
+
+
 def _date_text(value: object) -> str:
     return pd.Timestamp(value).strftime("%Y%m%d")
 
@@ -615,6 +672,16 @@ def evaluate_factor_values(
     config = metadata.get("validation_config") or {}
     start = _date_text(window_start or config["validation_start"])
     end = _date_text(window_end or config["validation_end"])
+    declared_backtrack = config.get("max_backtrack_days")
+    try:
+        declared_backtrack_days = int(declared_backtrack) if declared_backtrack is not None else 0
+    except (TypeError, ValueError):
+        declared_backtrack_days = 0
+    max_backtrack_days = max(
+        int(max_backtrack_days),
+        formula_lookback_days(str(metadata.get("formula") or "")),
+        declared_backtrack_days,
+    )
     availability = str(metadata.get("availability", ""))
     if availability not in AVAILABILITIES:
         raise CandidateValidationError(f"unsupported availability={availability!r}")
@@ -697,6 +764,28 @@ def evaluate_factor_values(
         )
         days = padded_days + days
         history_len = source_history_days
+    from .pv_fields import extra_pv_features
+
+    try:
+        extras = extra_pv_features(
+            str(metadata.get("formula") or ""),
+            days=days,
+            codes=codes,
+            values=values,
+            feature_names=list(feature_names),
+            raw_root=raw_root or quant_root / "data" / "raw_data",
+            availability=availability,
+            warmup_padding=warmup_padding,
+        )
+    except Exception as exc:
+        raise CandidateValidationError(
+            f"price-volume inputs failed for {metadata.get('formula')!r}"
+        ) from exc
+    if extras:
+        extra_names = list(extras)
+        extra_values = np.stack([extras[name] for name in extra_names], axis=1)
+        values = np.concatenate([values, extra_values.astype(values.dtype, copy=False)], axis=1)
+        feature_names = list(feature_names) + extra_names
     feature_enum = build_feature_enum(feature_names)
     parser = make_gp_parser(
         feature_enum=feature_enum,
