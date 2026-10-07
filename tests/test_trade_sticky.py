@@ -44,6 +44,12 @@ def _base(
         can_buy = pd.DataFrame(True, index=scores.index, columns=scores.columns)
     if prices is None:
         prices = pd.DataFrame(10.0, index=scores.index, columns=scores.columns)
+    if pre_close is None:
+        pre_close = pd.DataFrame(10.0, index=prices.index, columns=prices.columns)
+    terminal = "20240105"
+    if terminal not in prices.index:
+        prices = pd.concat([prices, prices.iloc[[-1]].set_axis([terminal])])
+        pre_close = pd.concat([pre_close, pre_close.iloc[[-1]].set_axis([terminal])])
     params = dict(
         capital=20_000,
         top_n=2,
@@ -153,7 +159,9 @@ def test_budget_splits_remaining_cash() -> None:
     )
     y = pd.DataFrame(0.0, index=DATES, columns=CODES)
     y.loc["20240102", "sz.000002"] = 0.10
-    _, _, trades, _, _ = _base(scores, y, capital=20_000, keep_n=3, top_n=2)
+    prices = pd.DataFrame(10.0, index=DATES, columns=CODES)
+    prices.loc["20240103":, "sz.000002"] = 11.0
+    _, _, trades, _, _ = _base(scores, y, prices=prices, capital=20_000, keep_n=3, top_n=2)
     buy2 = trades[(trades["side"] == "buy") & (trades["date"] == "20240103")].iloc[0]
     # B 买 1 万，隔夜 ×1.1 → 卖出 1.1 万，唯一空位拿全部剩余资金
     assert abs(float(buy2["notional"]) - 11_000) < 1e-6
@@ -176,6 +184,7 @@ def test_buy_start_rank_skips_top() -> None:
         y,
         can,
         prices,
+        pd.DataFrame(10.0, index=prices.index, columns=CODES),
         capital=10_000,
         top_n=1,
         keep_n=10,
@@ -187,7 +196,7 @@ def test_buy_start_rank_skips_top() -> None:
     assert list(holdings["code"]) == ["sz.000002"]
 
 
-def test_missing_y_cannot_sell() -> None:
+def test_missing_y_does_not_block_sell() -> None:
     scores = _panel(
         {
             ("20240102", "sz.000001"): 5,
@@ -202,10 +211,10 @@ def test_missing_y_cannot_sell() -> None:
     y.loc["20240103", "sz.000001"] = np.nan
     daily, holdings, trades, turnover, _ = _base(scores, y, top_n=1, keep_n=1)
     sells = trades[trades["side"] == "sell"]
-    assert sells[sells["date"] == "20240103"].empty
-    assert set(holdings.loc[holdings["date"] == "20240103", "code"]) == {"sz.000001"}
-    assert int(turnover.loc[turnover["date"] == "20240103", "n_unsellable"].iloc[0]) == 1
-    assert list(sells.loc[sells["date"] == "20240104", "code"]) == ["sz.000001"]
+    assert list(sells.loc[sells["date"] == "20240103", "code"]) == ["sz.000001"]
+    assert set(holdings.loc[holdings["date"] == "20240103", "code"]) == {"sz.000002"}
+    assert int(turnover.loc[turnover["date"] == "20240103", "n_unsellable"].iloc[0]) == 0
+    assert sells.loc[sells["date"] == "20240104"].empty
 
 
 def test_limit_down_cannot_sell() -> None:
@@ -248,7 +257,7 @@ def test_limit_down_cannot_sell() -> None:
     ]
 
 
-def test_y_marks_kept_notional() -> None:
+def test_prices_mark_kept_shares() -> None:
     scores = _panel(
         {
             ("20240102", "sz.000001"): 5,
@@ -261,7 +270,9 @@ def test_y_marks_kept_notional() -> None:
     )
     y = pd.DataFrame(0.0, index=DATES, columns=CODES)
     y.loc["20240102", "sz.000001"] = 0.10
-    daily, _, _, _, metrics = _base(scores, y, capital=20_000)
+    prices = pd.DataFrame(10.0, index=DATES, columns=CODES)
+    prices.loc["20240103":, "sz.000001"] = 11.0
+    daily, _, _, _, metrics = _base(scores, y, prices=prices, capital=20_000)
     # 2 万等权，仅 A 赚 10% → 组合 +5%
     assert abs(float(daily.loc["20240102", "daily_return"]) - 0.05) < 1e-9
     assert abs(float(daily.loc["20240102", "Nav"]) - 21_000) < 1e-6
@@ -309,6 +320,7 @@ def test_buy_cash_ratio_floors_lots() -> None:
         y,
         pd.DataFrame(True, index=["20240102"], columns=CODES),
         prices,
+        pd.DataFrame(10.0, index=prices.index, columns=CODES),
         capital=20_000,
         top_n=2,
         keep_n=10,

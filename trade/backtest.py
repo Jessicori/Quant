@@ -22,7 +22,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -35,6 +35,10 @@ import spec as tr  # noqa: E402
 
 QUANT_ROOT = tr.QUANT_ROOT
 MRESEARCH = tr.MRESEARCH_ROOT
+_SCRIPTS = MRESEARCH / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+from execution import ExecutionPriceStore, execution_reason, execution_reasons  # noqa: E402
 
 
 def round_to_fen(value: float) -> float:
@@ -237,26 +241,44 @@ def pick_new_buys(
     return picked
 
 
-def _can_sell(
-    code: str,
-    y: float,
-    px: float,
-    pre_close: float,
-) -> bool:
-    if not _finite(y):
-        return False
-    if not _finite(px):
-        return False
-    if is_limit_down_price(px, pre_close, limit_ratio(code)):
-        return False
-    return True
+def _normalize_panel(panel: Optional[pd.DataFrame]) -> pd.DataFrame:
+    out = pd.DataFrame() if panel is None else panel.copy()
+    out.index = out.index.astype(str)
+    out.columns = out.columns.astype(str)
+    if out.index.has_duplicates or out.columns.has_duplicates:
+        raise ValueError("duplicate date/code in trade input panel")
+    return out.sort_index()
+
+
+def _synthetic_snapshot(
+    date: str, prices: pd.DataFrame, pre_close: pd.DataFrame
+) -> pd.DataFrame:
+    """Compatibility for explicitly supplied price/pre-close test panels.
+
+    This path has no real order book and is never used by run(). Missing pre-close
+    stays unknown, rather than authorizing execution from a guessed limit.
+    """
+    px = prices.loc[date] if date in prices.index else pd.Series(dtype=float)
+    pre = pre_close.loc[date] if date in pre_close.index else pd.Series(dtype=float)
+    snap = pd.DataFrame(index=px.index)
+    snap["price"] = pd.to_numeric(px, errors="coerce")
+    snap["adjusted_price"] = snap["price"]
+    snap["adj_factor"] = 1.0
+    snap["pre_close"] = pd.to_numeric(pre.reindex(px.index), errors="coerce")
+    snap["high_limit"] = [limit_up_price(v, limit_ratio(c)) for c, v in snap["pre_close"].items()]
+    snap["low_limit"] = [limit_down_price(v, limit_ratio(c)) for c, v in snap["pre_close"].items()]
+    snap["ask_amount"] = 1.0
+    snap["bid_amount"] = 1.0
+    snap["quote_known"] = True
+    snap["quote_time"] = "synthetic_price_panel"
+    return snap
 
 
 def backtest_sticky(
     scores: pd.DataFrame,
-    label: pd.DataFrame,
+    label: Optional[pd.DataFrame],
     can_buy: pd.DataFrame,
-    prices: pd.DataFrame,
+    prices: Optional[pd.DataFrame] = None,
     pre_close: Optional[pd.DataFrame] = None,
     *,
     capital: float = tr.CAPITAL,
@@ -267,110 +289,179 @@ def backtest_sticky(
     lot_size: int = tr.LOT_SIZE,
     min_can_buy: float = tr.MIN_CAN_BUY,
     buy_cash_ratio: float = tr.BUY_CASH_RATIO,
+    get_snapshot: Optional[Callable[[str], pd.DataFrame]] = None,
+    calendar: Optional[Sequence[str]] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
+    """Price-driven whole-share account; labels are used only for IC.
+
+    Keep ranked positions inside Top keep_n. Missing signals pause rebalancing;
+    missing individual scores do not establish that a position dropped out.
+    Delayed exits occupy cash/slots until an execution snapshot permits selling.
+    Only the next trading day marks the last period; it does not rebalance.
     """
-    每天 13:00：仍在 Top keep_n 则留；掉出且能卖则卖；
-    空位从可买名单第 buy_start_rank 名起买。
-    单只预算 = (卖出前现金 + 卖出名义) / 空位数，下单金额再乘 buy_cash_ratio。
-    留仓名义本金随 y 漂，不打回等权。
-    """
-    dates = sorted(
-        set(scores.index.astype(str))
-        & set(label.index.astype(str))
-        & set(can_buy.index.astype(str))
-        & set(prices.index.astype(str))
-    )
-    if pre_close is None:
-        pre_close = pd.DataFrame(index=dates, columns=prices.columns, dtype=float)
+    scores, label, can_buy = map(_normalize_panel, (scores, label, can_buy))
+    prices, pre_close = map(_normalize_panel, (prices, pre_close))
+    synthetic = get_snapshot is None
+    if get_snapshot is None:
+        get_snapshot = lambda d: _synthetic_snapshot(d, prices, pre_close)
+    dates: List[str] = []
+    terminal_date: Optional[str] = None
+    if not scores.empty:
+        first, last = str(scores.index.min()), str(scores.index.max())
+        all_days = sorted(set(str(d) for d in (calendar if calendar is not None else prices.index)))
+        if not all_days:
+            all_days = sorted(set(scores.index))
+        dates = [d for d in all_days if first <= d <= last]
+        if not set(scores.index).issubset(set(dates)):
+            raise ValueError("score dates are outside the supplied trading calendar")
+        following = [d for d in all_days if d > last]
+        terminal_date = following[0] if following else None
+        if calendar is not None and terminal_date is None:
+            raise ValueError("trade account requires the next trading day for terminal valuation")
 
     cash = float(capital)
-    # code -> {shares, value}  value 已标到「当前 13:00」
-    positions: Dict[str, Dict[str, float]] = {}
-
+    positions: Dict[str, Dict[str, Any]] = {}
     daily_rows: List[dict] = []
     holding_rows: List[dict] = []
     trade_rows: List[dict] = []
     turn_rows: List[dict] = []
+    blocked_exits: List[dict] = []
+    corporate_events: List[dict] = []
+    corporate_unverified = False
 
-    for date in dates:
-        sc = scores.loc[date]
-        y_row = label.loc[date]
-        elig = can_buy.loc[date]
-        px_row = prices.loc[date]
-        pre_row = pre_close.loc[date] if date in pre_close.index else pd.Series(dtype=float)
+    for date in dates + ([terminal_date] if terminal_date is not None else []):
+        snapshot = get_snapshot(date).copy()
+        snapshot.index = snapshot.index.astype(str)
+        if snapshot.index.has_duplicates or "price" not in snapshot.columns:
+            raise ValueError(f"invalid execution snapshot for {date}")
+        valid_prices = pd.to_numeric(snapshot["price"], errors="coerce")
+        if not synthetic and not ((valid_prices > 0) & np.isfinite(valid_prices)).any():
+            raise ValueError(f"execution prices missing for the entire trading day {date}")
 
+        n_estimated = 0
+        for code, pos in positions.items():
+            obs = snapshot.loc[code] if code in snapshot.index else pd.Series(dtype=object)
+            px = obs.get("price", np.nan)
+            if _finite(px) and float(px) > 0:
+                pos["mark"] = float(px)
+                pos["mark_date"] = date
+                pos["price_estimated"] = False
+            else:
+                pos["price_estimated"] = True
+                n_estimated += 1
+            factor = obs.get("adj_factor", np.nan)
+            if _finite(factor) and float(factor) > 0:
+                previous_factor = pos.get("adj_factor", np.nan)
+                if _finite(previous_factor) and not np.isclose(float(factor), float(previous_factor), rtol=1e-10, atol=0):
+                    corporate_unverified = True
+                    corporate_events.append({
+                        'date': date,
+                        'code': code,
+                        'entry_date': pos['entry_date'],
+                        'previous_adj_factor': float(previous_factor),
+                        'adj_factor': float(factor),
+                    })
+                pos["adj_factor"] = float(factor)
+            else:
+                corporate_unverified = True
+            pos["value"] = int(pos["shares"]) * float(pos["mark"])
+
+        nav_before = cash + sum(float(p["value"]) for p in positions.values())
+        if daily_rows:
+            previous = daily_rows[-1]
+            previous["next_valuation_nav"] = nav_before
+            previous["next_valuation_date"] = date
+            previous["Nav"] = nav_before
+            previous["daily_return"] = nav_before / previous["nav_after"] - 1.0 if previous["nav_after"] > 0 else 0.0
+            previous["return_estimated"] = bool(n_estimated or previous["n_estimated_positions"] or corporate_unverified)
+            previous["valuation_verified"] = not previous["return_estimated"]
+            previous["return_complete"] = True
+            turn_rows[-1]["nav_fwd"] = nav_before
+            turn_rows[-1]["next_valuation_nav"] = nav_before
+        if date == terminal_date:
+            break
+
+        sc = scores.loc[date] if date in scores.index else pd.Series(dtype=float)
+        y_row = label.loc[date] if date in label.index else pd.Series(dtype=float)
+        elig = can_buy.loc[date] if date in can_buy.index else pd.Series(dtype=float)
         ranked = ranked_codes(sc)
-        top_keep = set(ranked[: int(keep_n)])
+        has_signal = bool(ranked)
+        if has_signal and date not in can_buy.index:
+            raise ValueError(f"research mask missing for signal date {date}")
+        if has_signal:
+            scored_amounts = pd.to_numeric(elig.reindex(ranked), errors="coerce")
+            if not np.isfinite(scored_amounts.to_numpy(dtype=float)).any():
+                raise ValueError(f"research mask missing for all scored codes on {date}")
+        top_keep = set(ranked[:int(keep_n)])
         rank_of = {c: i + 1 for i, c in enumerate(ranked)}
-
-        held = list(positions.keys())
-        to_sell: List[str] = []
-        n_unsellable = 0
-        for code in held:
-            if code in top_keep:
-                continue
-            yv = _row_get(y_row, code)
-            px = _row_get(px_row, code)
-            pre = _row_get(pre_row, code)
-            if not _can_sell(code, yv, px, pre):
-                n_unsellable += 1
-                continue
-            to_sell.append(code)
-
+        held = list(positions)
         cash_before = cash
-        sell_gross = 0.0
-        for code in to_sell:
-            pos = positions.pop(code)
-            notional = float(pos["value"])
-            sell_gross += notional
+        sell_gross = fee_sell = fee_buy = 0.0
+        n_sell = n_unsellable = n_missing_score = 0
+        for code in held:
+            pos = positions[code]
+            pos["exit_block_reason"] = None
+            if not has_signal or code in top_keep:
+                continue
+            if not _finite(_row_get(sc, code)):
+                pos["exit_block_reason"] = "missing_score"
+                n_missing_score += 1
+                continue
+            obs = snapshot.loc[code] if code in snapshot.index else pd.Series(dtype=object)
+            reason = execution_reason(obs, "sell", date=date, entry_date=pos["entry_date"])
+            if reason != "ok":
+                pos["exit_block_reason"] = reason
+                n_unsellable += 1
+                blocked_exits.append({
+                    'date': date,
+                    'code': code,
+                    'entry_date': pos['entry_date'],
+                    'reason': reason,
+                })
+                continue
+            px = float(obs["price"])
+            notional = int(pos["shares"]) * px
             fee = order_cost(notional, side="sell", zero_cost=zero_cost)
+            sell_gross += notional
+            fee_sell += fee
             cash += notional - fee
-            trade_rows.append(
-                {
-                    "date": date,
-                    "side": "sell",
-                    "code": code,
-                    "shares": int(pos["shares"]),
-                    "price": notional / pos["shares"] if pos["shares"] else np.nan,
-                    "notional": notional,
-                    "fee": fee,
-                    "rank": rank_of.get(code, np.nan),
-                    "score": _row_get(sc, code),
-                    "reason": "drop_keep_n",
-                }
+            positions.pop(code)
+            n_sell += 1
+            trade_rows.append({
+                'date': date,
+                'side': 'sell',
+                'code': code,
+                'shares': int(pos['shares']),
+                'price': px,
+                'notional': notional,
+                'fee': fee,
+                'rank': rank_of.get(code, np.nan),
+                'score': _row_get(sc, code),
+                'reason': 'drop_keep_n',
+                'entry_date': pos['entry_date'],
+                'quote_time': obs.get('quote_time'),
+            })
+
+        still_held = list(positions)
+        free_slots = max(int(top_n) - len(still_held), 0)
+        eligible_ranked = []
+        if has_signal:
+            buy_reasons = (
+                snapshot["buy_reason"] if "buy_reason" in snapshot.columns
+                else execution_reasons(snapshot, "buy")
             )
-
-        still_held = list(positions.keys())
-        n_buy = int(top_n) - len(still_held)
-        tradable = tradable_ranked(
-            ranked,
-            elig,
-            min_can_buy=min_can_buy,
-            px_row=px_row,
-            pre_row=pre_row,
-        )
-        to_buy = pick_new_buys(
-            tradable,
-            held,
-            max(n_buy, 0),
-            start_rank=buy_start_rank,
-        )
-        if n_buy <= 0:
-            to_buy = []
-
-        # 聚宽：value_each = (cash_before + 卖出名义) / n，use = min(value_each, 可用现金) * 0.99
-        value_each = ((cash_before + sell_gross) / len(to_buy)) if to_buy else 0.0
+            execution_allowed = set(buy_reasons.index[buy_reasons.eq("ok")])
+            eligible_ranked = [
+                code for code in ranked
+                if code in execution_allowed and ask_amount_ok(_cell(elig, code), min_can_buy)
+            ]
+        to_buy = pick_new_buys(eligible_ranked, held, free_slots, start_rank=buy_start_rank)
+        value_each = (cash_before + sell_gross) / len(to_buy) if to_buy else 0.0
         n_bought = 0
         for code in to_buy:
-            px = _row_get(px_row, code)
-            use = min(value_each, cash) * float(buy_cash_ratio)
-            shares = _shares_from_use(
-                cash,
-                use,
-                px,
-                zero_cost=zero_cost,
-                lot_size=lot_size,
-            )
+            obs = snapshot.loc[code]
+            px = float(obs["price"])
+            shares = _shares_from_use(cash, min(value_each, cash) * float(buy_cash_ratio), px, zero_cost=zero_cost, lot_size=lot_size)
             if shares < lot_size:
                 continue
             notional = shares * px
@@ -378,144 +469,181 @@ def backtest_sticky(
             if notional + fee > cash + 1e-9:
                 continue
             cash -= notional + fee
-            positions[code] = {"shares": float(shares), "value": float(notional)}
+            fee_buy += fee
+            factor = obs.get("adj_factor", np.nan)
+            if not _finite(factor) or float(factor) <= 0:
+                corporate_unverified = True
+            positions[code] = {
+                'shares': int(shares),
+                'mark': px,
+                'value': notional,
+                'entry_date': date,
+                'adj_factor': float(factor) if _finite(factor) else np.nan,
+                'exit_block_reason': None,
+                'mark_date': date,
+                'price_estimated': False,
+            }
             n_bought += 1
-            trade_rows.append(
-                {
-                    "date": date,
-                    "side": "buy",
-                    "code": code,
-                    "shares": int(shares),
-                    "price": px,
-                    "notional": notional,
-                    "fee": fee,
-                    "rank": rank_of.get(code, np.nan),
-                    "score": _row_get(sc, code),
-                    "reason": "fill_slot",
-                }
-            )
+            trade_rows.append({
+                'date': date,
+                'side': 'buy',
+                'code': code,
+                'shares': shares,
+                'price': px,
+                'notional': notional,
+                'fee': fee,
+                'rank': rank_of.get(code, np.nan),
+                'score': _row_get(sc, code),
+                'reason': 'fill_slot',
+                'entry_date': date,
+                'quote_time': obs.get('quote_time'),
+            })
 
-        nav_after = cash + sum(p["value"] for p in positions.values())
+        nav_after = cash + sum(float(p["value"]) for p in positions.values())
+        if not np.isclose(nav_after, nav_before - fee_buy - fee_sell, rtol=1e-10, atol=1e-7):
+            raise AssertionError(f"cash/position account does not reconcile on {date}")
+        if cash < -1e-7 or len(positions) > int(top_n):
+            raise AssertionError(f"cash or position-slot constraint violated on {date}")
         n_keep = len(still_held)
         n_held_open = len(held)
-        overlap = (n_keep / n_held_open) if n_held_open else float("nan")
+        overlap = n_keep / n_held_open if n_held_open else np.nan
+        for slot, (code, pos) in enumerate(positions.items(), 1):
+            holding_rows.append({
+                'date': date,
+                'slot': slot,
+                'code': code,
+                'shares': int(pos['shares']),
+                'price': float(pos['mark']),
+                'value': float(pos['value']),
+                'entry_date': pos['entry_date'],
+                'rank': rank_of.get(code, np.nan),
+                'score': _row_get(sc, code),
+                'in_keep': code in top_keep,
+                'exit_block_reason': pos.get('exit_block_reason'),
+                'corporate_action_unverified': corporate_unverified,
+            })
 
-        slot = 0
-        for code, pos in positions.items():
-            slot += 1
-            holding_rows.append(
-                {
-                    "date": date,
-                    "slot": slot,
-                    "code": code,
-                    "shares": int(pos["shares"]),
-                    "value": float(pos["value"]),
-                    "rank": rank_of.get(code, np.nan),
-                    "score": _row_get(sc, code),
-                    "in_keep": code in top_keep,
-                }
-            )
-
-        # D 13:00 → D+1 13:00：有限 y 则漂市值，缺失则冻结
-        nav_fwd = cash
-        for code, pos in positions.items():
-            yv = _row_get(y_row, code)
-            if _finite(yv):
-                pos["value"] = float(pos["value"]) * (1.0 + yv)
-            nav_fwd += pos["value"]
-
-        ic = float("nan")
-        df_ic = pd.concat(
-            [sc.rename("score"), y_row.rename("ret"), elig.rename("can_buy")],
-            axis=1,
-        ).dropna(subset=["score", "ret"])
-        df_ic = df_ic[df_ic["can_buy"].fillna(False).astype(bool)]
+        ic = np.nan
+        df_ic = pd.concat([sc.rename("score"), y_row.rename("ret"), elig.rename("can_buy")], axis=1).dropna(subset=["score", "ret"])
+        df_ic = df_ic[df_ic["can_buy"].map(lambda v: ask_amount_ok(v, min_can_buy))]
         if len(df_ic) > 2:
             ic = float(df_ic["score"].corr(df_ic["ret"]))
+        daily_rows.append({
+            'date': date,
+            'daily_return': np.nan,
+            'stk_num': len(positions),
+            'ic': ic,
+            'cash': cash,
+            'nav_before': nav_before,
+            'fee_buy': fee_buy,
+            'fee_sell': fee_sell,
+            'nav_after': nav_after,
+            'next_valuation_nav': np.nan,
+            'next_valuation_date': None,
+            'Nav': np.nan,
+            'n_sell': n_sell,
+            'n_buy': n_bought,
+            'n_keep': n_keep,
+            'n_unsellable': n_unsellable,
+            'n_missing_score': n_missing_score,
+            'n_estimated_positions': n_estimated,
+            'corporate_action_unverified': corporate_unverified,
+            'return_estimated': bool(n_estimated or corporate_unverified),
+            'valuation_verified': not bool(n_estimated or corporate_unverified),
+            'return_complete': False,
+            'has_signal': has_signal,
+        })
+        turn_rows.append({
+            'date': date,
+            'n_held_open': n_held_open,
+            'n_sell': n_sell,
+            'n_keep': n_keep,
+            'n_buy': n_bought,
+            'n_held_close': len(positions),
+            'n_unsellable': n_unsellable,
+            'n_missing_score': n_missing_score,
+            'overlap': overlap,
+            'cash': cash,
+            'nav_before': nav_before,
+            'fee_buy': fee_buy,
+            'fee_sell': fee_sell,
+            'nav_after': nav_after,
+            'nav_fwd': np.nan,
+            'next_valuation_nav': np.nan,
+        })
 
-        day_ret = (nav_fwd / nav_after - 1.0) if nav_after > 0 else 0.0
-        daily_rows.append(
-            {
-                "date": date,
-                "daily_return": day_ret,
-                "stk_num": len(positions),
-                "ic": ic,
-                "cash": cash,
-                "nav_after": nav_after,
-                "Nav": nav_fwd,
-                "n_sell": len(to_sell),
-                "n_buy": n_bought,
-                "n_keep": n_keep,
-                "n_unsellable": n_unsellable,
-            }
-        )
-        turn_rows.append(
-            {
-                "date": date,
-                "n_held_open": n_held_open,
-                "n_sell": len(to_sell),
-                "n_keep": n_keep,
-                "n_buy": n_bought,
-                "n_held_close": len(positions),
-                "n_unsellable": n_unsellable,
-                "overlap": overlap,
-                "cash": cash,
-                "nav_after": nav_after,
-                "nav_fwd": nav_fwd,
-            }
-        )
-
-    daily = pd.DataFrame(daily_rows)
-    holdings = pd.DataFrame(holding_rows)
-    trades = pd.DataFrame(trade_rows)
-    turnover = pd.DataFrame(turn_rows)
-    if daily.empty:
-        metrics = {
-            "capital": capital,
-            "top_n": top_n,
-            "keep_n": keep_n,
-        "buy_start_rank": buy_start_rank,
-        "zero_cost": zero_cost,
-        "min_can_buy": min_can_buy,
-        "buy_cash_ratio": buy_cash_ratio,
-        "n_days": 0,
+    daily, holdings, trades, turnover = map(pd.DataFrame, (daily_rows, holding_rows, trade_rows, turn_rows))
+    metrics = {
+        'capital': capital,
+        'top_n': int(top_n),
+        'keep_n': int(keep_n),
+        'buy_start_rank': int(buy_start_rank),
+        'zero_cost': bool(zero_cost),
+        'min_can_buy': float(min_can_buy),
+        'buy_cash_ratio': float(buy_cash_ratio),
+        'lot_size': int(lot_size),
+        'n_days': int(len(daily)),
+        'return_protocol': 'sticky_price_account_v1',
+        'account_basis': 'whole raw shares; raw execution price; no inferred dividend/share adjustment',
+        'corporate_action_unverified': corporate_unverified,
+        'corporate_action_events': corporate_events,
+        'execution_source': 'synthetic_price_panels' if synthetic else 'strict_1305_open_and_at_or_before_1300_tick',
+        'blocked_exits': blocked_exits,
+        'n_sell_blocked_attempts': len(blocked_exits),
+        'valuation_end': terminal_date,
+        'fee_return_attribution': 'daily_return remains next valuation / nav_after; fee-return attribution and annual/drawdown convention await step 6',
     }
+    if daily.empty:
+        metrics.update({"valuation_verified": True, "evaluation_complete": True})
         return daily, holdings, trades, turnover, metrics
-
     daily = daily.set_index("date")
     daily["Nav_compound"] = daily["Nav"]
     daily["Max_Nav"] = daily["Nav"].cummax()
     daily["drawdown"] = daily["Max_Nav"] - daily["Nav"]
     daily["pnl"] = daily["Nav"] - capital
-
     ann_ret = float(daily["daily_return"].mean() * 250)
     ann_vol = float(daily["daily_return"].std(ddof=0) * math.sqrt(250))
-    max_dd = float(daily["drawdown"].max())
-    sharpe = (ann_ret - 0.04) / ann_vol if ann_vol > 0 else float("nan")
     ov = turnover["overlap"].replace([np.inf, -np.inf], np.nan)
-    metrics = {
-        "capital": capital,
-        "top_n": int(top_n),
-        "keep_n": int(keep_n),
-        "buy_start_rank": int(buy_start_rank),
-        "zero_cost": bool(zero_cost),
-        "min_can_buy": float(min_can_buy),
-        "buy_cash_ratio": float(buy_cash_ratio),
-        "lot_size": int(lot_size),
-        "n_days": int(len(daily)),
-        "ann_ret": ann_ret,
-        "ann_vol": ann_vol,
-        "max_drawdown": max_dd,
-        "sharpe_rf4pct": sharpe,
-        "mean_ic": float(daily["ic"].mean()),
-        "mean_stk_num": float(daily["stk_num"].mean()),
-        "mean_overlap": float(ov.mean()) if ov.notna().any() else float("nan"),
-        "mean_n_sell": float(daily["n_sell"].mean()),
-        "mean_n_buy": float(daily["n_buy"].mean()),
-        "final_nav": float(daily["Nav"].iloc[-1]),
-        "final_cash": float(daily["cash"].iloc[-1]),
-        "n_trades": int(len(trades)),
-    }
+    verified = bool(daily["valuation_verified"].all() and not synthetic)
+    complete = bool(daily["return_complete"].all())
+    metrics.update({
+        'ann_ret': ann_ret,
+        'ann_vol': ann_vol,
+        'max_drawdown': float(daily['drawdown'].max()),
+        'sharpe_rf4pct': (ann_ret - 0.04) / ann_vol if ann_vol > 0 else np.nan,
+        'mean_ic': float(daily['ic'].mean()),
+        'mean_stk_num': float(daily['stk_num'].mean()),
+        'mean_overlap': float(ov.mean()) if ov.notna().any() else np.nan,
+        'mean_n_sell': float(daily['n_sell'].mean()),
+        'mean_n_buy': float(daily['n_buy'].mean()),
+        'final_nav': float(daily['Nav'].iloc[-1]),
+        'final_cash': float(cash),
+        'n_trades': int(len(trades)),
+        'n_estimated_days': int(daily['return_estimated'].sum()),
+        'valuation_verified': verified,
+        'evaluation_complete': bool(complete and verified),
+        'evaluation_status': 'complete' if complete and verified else 'unverified_valuation',
+        'pending_positions': [{
+            'code': code,
+            'entry_date': p['entry_date'],
+            'shares': int(p['shares']),
+            'last_price': float(p['mark']),
+            'value': float(p['value']),
+            'exit_block_reason': p.get('exit_block_reason'),
+            'exit_block_reason_date': dates[-1] if dates else None,
+        } for (code, p) in positions.items() if p.get('exit_block_reason') and p.get('exit_block_reason') != 'missing_score'],
+    })
+    metrics["final_positions"] = [
+        {"code": code, "entry_date": p["entry_date"], "shares": int(p["shares"]),
+         "valuation_date": terminal_date or (dates[-1] if dates else None),
+         "last_price_date": p["mark_date"], "price": float(p["mark"]),
+         "value": float(p["value"]), "price_estimated": p["price_estimated"],
+         "last_decision_exit_block_reason": p.get("exit_block_reason"),
+         "last_decision_date": dates[-1] if dates else None}
+        for code, p in positions.items()
+    ]
+    daily.attrs["blocked_exits"] = blocked_exits
+    daily.attrs["corporate_action_events"] = corporate_events
     return daily, holdings, trades, turnover, metrics
 
 
@@ -719,8 +847,10 @@ def save_outputs(
         **extra_meta,
         "note_st": (
             "no name/pause panel, so JoinQuant is_st and paused checks are not applied; "
-            "buys require can_buy > min_can_buy and 13:05 price below the limit-up; "
-            "sells blocked by missing y or 13:05 limit-down"
+            "labels are diagnostic only; buys require the existing can_buy amount gate "
+            "plus a fresh pre-13:00 execution quote and actual limit fields; "
+            "missing execution data, limit-down or empty bid block sells. "
+            "Corporate actions without event details are marked unverified."
         ),
     }
     (out_dir / "meta.json").write_text(
@@ -754,27 +884,30 @@ def run(
     cfg = bind_board(bt, board)
     keep_ns = _parse_k_grid(k_grid, keep_n)
 
-    scores = bt.load_scores(model_name)
-    label = bt.load_label_panel(label_path=tr.LABEL_PATH)
-    codes = sorted(set(scores.columns.astype(str)) & set(label.columns.astype(str)))
-    scores = scores.reindex(columns=codes)
-    label = label.reindex(columns=codes)
-
-    mask_long = bt.overlay_has_label(
-        bt.build_tradable_mask(label, force=False),
-        label,
-    )
-    mask_long = mask_long[
-        (mask_long["date"] >= bt.TEST_START) & (mask_long["date"] <= bt.TEST_END)
-    ]
-    can_buy = _mask_amount_panel(mask_long).reindex(index=label.index, columns=codes)
-    dates = sorted(
-        set(scores.index.astype(str))
-        & set(label.index.astype(str))
-        & set(can_buy.index.astype(str))
-    )
-    print(f"[trade] load 13:05 / pre_close for {len(dates)} days", flush=True)
-    prices, pre_close = load_price_panels(bt, dates, codes)
+    scores = _normalize_panel(bt.load_scores(model_name))
+    if scores.empty:
+        raise ValueError("no score dates for trade backtest")
+    label = bt.load_label_panel(label_path=tr.LABEL_PATH) if tr.LABEL_PATH.exists() else pd.DataFrame()
+    codes = list(scores.columns)
+    mask_long = bt.load_research_mask()
+    mask_long = mask_long[(mask_long["date"] >= bt.TEST_START) & (mask_long["date"] <= bt.TEST_END)]
+    can_buy = _mask_amount_panel(mask_long).reindex(columns=codes)
+    store = ExecutionPriceStore()
+    calendar = sorted(set(str(d) for d in store.calendar))
+    first, last = str(scores.index.min()), str(scores.index.max())
+    dates = [d for d in calendar if first <= d <= last]
+    following = [d for d in calendar if d > last]
+    if not set(scores.index).issubset(set(dates)) or not following:
+        raise ValueError("score dates or next valuation day missing from execution calendar")
+    # Validate every day before writing any result; do not use date-only legacy caches.
+    print(f"[trade] validate execution snapshots for {len(dates) + 1} days", flush=True)
+    if hasattr(store, "prefetch"):
+        store.prefetch(dates + following[:1])
+    for date in dates + following[:1]:
+        snapshot = store.get_snapshot(date)
+        px = pd.to_numeric(snapshot["price"], errors="coerce")
+        if not ((px > 0) & np.isfinite(px)).any():
+            raise ValueError(f"execution prices missing for the entire trading day {date}")
 
     saved: List[Path] = []
     extra = {
@@ -784,7 +917,9 @@ def run(
         "test_start": bt.TEST_START,
         "test_end": bt.TEST_END,
         "model_root": str(cfg["model_root"]),
-        "entry": "5m 13:05 open",
+        "entry": "strict 5m 13:05 open; tick snapshot at or before 13:00, age <= 60 seconds",
+        "execution_price_cache": "in-memory ExecutionPriceStore; legacy date-only cache is not used",
+        "price_source_limits": getattr(store, "source_limits", {}),
         "buy_start_rank": buy_start_rank,
         "min_can_buy": min_can_buy,
         "buy_cash_ratio": buy_cash_ratio,
@@ -801,9 +936,9 @@ def run(
             scores,
             label,
             can_buy,
-            prices,
-            pre_close,
             capital=capital,
+            get_snapshot=store.get_snapshot,
+            calendar=calendar,
             top_n=top_n,
             keep_n=k,
             buy_start_rank=buy_start_rank,

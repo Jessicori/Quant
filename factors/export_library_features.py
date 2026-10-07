@@ -80,8 +80,14 @@ def filter_members_by_id_range(
     members: list[dict[str, Any]],
     id_start: int | None,
     id_end: int | None,
+    *,
+    skip_numbers: set[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Keep an inclusive factor-number window, or every member when unbounded."""
+    """Keep an inclusive factor-number window, or every member when unbounded.
+
+    Numbers in ``skip_numbers`` are deprecated factors and are omitted.
+    Any other hole in the window is still an error.
+    """
     if id_start is None and id_end is None:
         return members
     if id_start is None or id_end is None:
@@ -100,7 +106,18 @@ def filter_members_by_id_range(
             )
         by_number[number] = item
 
-    missing = [n for n in range(id_start, id_end + 1) if n not in by_number]
+    skip = set(skip_numbers or ())
+    kept: list[dict[str, Any]] = []
+    skipped: list[int] = []
+    missing: list[int] = []
+    for number in range(id_start, id_end + 1):
+        item = by_number.get(number)
+        if item is not None:
+            kept.append(item)
+        elif number in skip:
+            skipped.append(number)
+        else:
+            missing.append(number)
     if missing:
         shown = ", ".join(f"FL{n:06d}" for n in missing[:20])
         suffix = "" if len(missing) <= 20 else f" ... (+{len(missing) - 20})"
@@ -108,7 +125,10 @@ def filter_members_by_id_range(
             f"active factors missing in FL{id_start:06d}-FL{id_end:06d}: "
             f"{shown}{suffix}"
         )
-    return [by_number[n] for n in range(id_start, id_end + 1)]
+    if skipped:
+        shown = ", ".join(f"FL{n:06d}" for n in skipped)
+        print(f"[export] skip deprecated: {shown}", flush=True)
+    return kept
 
 
 def output_filename(n_factors: int, start: str, end: str) -> str:
@@ -166,7 +186,13 @@ def select_active_members(
                 "column_name": column_from_factor_id(factor_id),
             }
         )
-    members = filter_members_by_id_range(members, id_start, id_end)
+    deprecated_numbers = {
+        factor_number(str(record["factor_id"]))
+        for record in library.list_factors(status="deprecated")
+    }
+    members = filter_members_by_id_range(
+        members, id_start, id_end, skip_numbers=deprecated_numbers,
+    )
     if not members:
         raise RuntimeError("no active factors in the library")
     names = [item["column_name"] for item in members]

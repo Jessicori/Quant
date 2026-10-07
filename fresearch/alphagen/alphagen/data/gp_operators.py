@@ -48,10 +48,12 @@ from alphagen.data.expression import (
     _DTimeOrInt,
     _into_expr,
     _into_delta_time,
+    _rolling_finite_mask,
     _rolling_mean_skip_nan,
     _rolling_std_skip_nan,
 )
 from alphagen.utils.maybe import Maybe, none, some
+from alphagen.data.lowfreq_operators import TsMeanMin, FipMom, Coskew, ResidualMom
 
 
 # ---------------------------------------------------------------------------
@@ -880,6 +882,123 @@ class Ivol(_WindowedOperator):
         return ivol_window(returns, cap, book)
 
 
+def cs_norm_scores(values: Tensor) -> Tensor:
+    """Cross-sectional rank mapped through the standard normal inverse.
+
+    ``values`` is shaped (days, stocks). Non-finite stocks are left out of
+    that day's ranking. The score is ``Φ^{-1}((rank + 0.5) / N)`` with
+    ``rank`` starting at 0. Ties keep whatever order ``argsort`` produces.
+    """
+    finite = torch.isfinite(values)
+    filled = torch.where(finite, values, torch.full_like(values, float("inf")))
+    order = filled.argsort(dim=1)
+    rank = torch.empty_like(order)
+    positions = torch.arange(values.shape[1], device=values.device).expand_as(order)
+    rank.scatter_(1, order, positions)
+    count = finite.sum(dim=1, keepdim=True)
+    percentile = (rank.to(dtype=values.dtype) + 0.5) / count.clamp(min=1).to(dtype=values.dtype)
+    score = torch.special.ndtri(percentile.clamp(1e-6, 1.0 - 1e-6))
+    ok = finite & (count > 0)
+    return torch.where(ok, score, _nan_like(values))
+
+
+def ideal_amp_window(
+    close: Tensor,
+    amplitude: Tensor,
+    one_word: Tensor,
+    *,
+    ratio: float = 0.25,
+    min_valid: int = 10,
+) -> Tensor:
+    """High-price amplitude mean minus low-price amplitude mean.
+
+    Panels are (days, stocks, window). A day is valid when close and amplitude
+    are finite and ``one_word`` is 0. The result is empty when valid days are
+    fewer than ``min_valid``. Each tail keeps ``floor(valid * ratio)`` days.
+    """
+    valid = (
+        torch.isfinite(close)
+        & torch.isfinite(amplitude)
+        & torch.isfinite(one_word)
+        & (one_word == 0)
+    )
+    count = valid.sum(dim=-1)
+    price = torch.where(valid, close, torch.full_like(close, -float("inf")))
+    order = price.argsort(dim=-1, descending=True)
+    sorted_amp = torch.gather(torch.nan_to_num(amplitude, nan=0.0), -1, order)
+    percent = int(round(ratio * 100))
+    tail = (count * percent) // 100
+    positions = torch.arange(close.shape[-1], device=close.device)
+    take_high = positions < tail.unsqueeze(-1)
+    take_low = (positions >= (count - tail).unsqueeze(-1)) & (positions < count.unsqueeze(-1))
+    denom = tail.clamp(min=1).to(dtype=close.dtype)
+    high_mean = torch.where(take_high, sorted_amp, torch.zeros_like(sorted_amp)).sum(dim=-1) / denom
+    low_mean = torch.where(take_low, sorted_amp, torch.zeros_like(sorted_amp)).sum(dim=-1) / denom
+    ok = (count >= min_valid) & (tail >= 1)
+    return torch.where(ok, high_mean - low_mean, _nan_like(high_mean))
+
+
+def ts_slope_window(operand: Tensor) -> Tensor:
+    """OLS slope of finite points on their positions in the window.
+
+    Position 0 is the oldest day. Missing days stay at their own position
+    and are left out of the fit. Empty when finite days are fewer than 2 or
+    missing days exceed half the window, matching ``Std``.
+    """
+    window = int(operand.shape[-1])
+    valid, count, sparse_ok = _rolling_finite_mask(operand)
+    time = torch.arange(window, device=operand.device, dtype=operand.dtype)
+    time = time.view(*([1] * (operand.ndim - 1)), window)
+    filled_t = torch.where(valid, time, torch.zeros_like(operand))
+    filled_y = torch.where(valid, operand, torch.zeros_like(operand))
+    denom = count.clamp(min=1).to(dtype=operand.dtype)
+    mean_t = filled_t.sum(dim=-1) / denom
+    mean_y = filled_y.sum(dim=-1) / denom
+    dt = torch.where(valid, time - mean_t.unsqueeze(-1), torch.zeros_like(operand))
+    dy = torch.where(valid, operand - mean_y.unsqueeze(-1), torch.zeros_like(operand))
+    var_t = (dt * dt).sum(dim=-1)
+    cov = (dt * dy).sum(dim=-1)
+    slope = cov / var_t.clamp(min=1e-12)
+    ok = sparse_ok & (count >= 2) & (var_t > 1e-12)
+    return torch.where(ok, slope, _nan_like(slope))
+
+
+class CsNorm(UnaryOperator):
+    """Daily cross-sectional normal score of one series. See ``cs_norm_scores``."""
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        return cs_norm_scores(operand)
+
+
+class IdealAmp(_WindowedOperator):
+    """20-day ideal amplitude. ``one_word`` is 1 on a one-word limit day."""
+
+    def __init__(self, close, amplitude, one_word, delta_time: _DTimeOrInt) -> None:
+        window = _into_delta_time(delta_time)._delta_time
+        super().__init__(
+            _into_expr(close),
+            _into_expr(amplitude),
+            _into_expr(one_word),
+            window=window,
+            history=window,
+        )
+
+    @classmethod
+    def n_args(cls) -> int:
+        return 4
+
+    def evaluate(self, data, period: slice = slice(0, 1)) -> Tensor:
+        close, amplitude, one_word = self._load(data, period)
+        return ideal_amp_window(close, amplitude, one_word)
+
+
+class TsSlope(RollingOperator):
+    """Slope of a series on time. See ``ts_slope_window``."""
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        return ts_slope_window(operand)
+
+
 class Utd(RollingOperator):
     """Std of a series divided by its mean. Empty unless the mean is positive."""
 
@@ -903,6 +1022,8 @@ GP_EXTRA_OPERATORS: List[Type[Operator]] = [
     TsRankCorr, TsRegBeta, TsRegRes, TsRankRegBeta, TsRankRegRes,
     NanMean, TsExpTurnWmean, CorrSkip, SumLowAmp,
     ProdExUp, TeamCoin, Str, Cgo, Ivol, Utd,
+    CsNorm, IdealAmp, TsSlope,
+    TsMeanMin, FipMom, Coskew, ResidualMom,
 ]
 
 # Full set used by GP mining + downstream parse of GP formulas

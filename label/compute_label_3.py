@@ -110,19 +110,27 @@ def find_sell_prices(
     codes: Sequence[str],
     horizon: int = HORIZON,
     get_px=None,
-) -> pd.Series:
+    *,
+    return_dates: bool = False,
+) -> pd.Series | pd.DataFrame:
     """First valid 13:00 price on or after T+horizon. Halted days are skipped."""
     buy_date = cl2._day_str(buy_date)
     cal = [cl2._day_str(d) for d in calendar]
     codes = list(codes)
     out = pd.Series(np.nan, index=pd.Index(codes, name="code"), dtype=float)
+    exit_dates = pd.Series(None, index=out.index, dtype=object, name="actual_exit_date")
+
+    def result():
+        prices = out.rename("p_sell")
+        return pd.concat([prices, exit_dates], axis=1) if return_dates else prices
+
     start = planned_sell_date(buy_date, cal, horizon)
     if start is None:
-        return out
+        return result()
     try:
         begin = cal.index(start)
     except ValueError:
-        return out
+        return result()
     remaining = set(codes)
     for d in cal[begin:]:
         if not remaining:
@@ -137,8 +145,9 @@ def find_sell_prices(
         if len(ok) == 0:
             continue
         out.loc[ok] = hit.loc[ok].astype(float)
+        exit_dates.loc[ok] = d
         remaining -= set(ok)
-    return out.rename("p_sell")
+    return result()
 
 
 def process_date(

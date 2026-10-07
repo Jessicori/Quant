@@ -106,4 +106,6 @@ factors/features/sz_314_20240101_20260831.fea
 
 `fuse.py` 移植自 `mresearch/fuse.py`，融合逻辑不变：每交易日对各套分数分别做截面 z-score（skipna，std ddof=1），再 `1/N` 等权；任一侧为 NaN 则融合为 NaN。读 `OOS/model/{base}/{base}.pkl`，写 `OOS/model/{name}/{name}.pkl` 与 `fuse_meta.json`。`--models` 至少两套，`--force` 覆盖已存在的融合 pkl。
 
-`backtest.py` 的入参是 `OOS/model` 下的**模型目录名**（如 `ResNet_328`，或融合模型 `ResXGB_328`），不再要求 `OOS/scripts/{Name}.py` 配方；读 `OOS/model/{name}/{name}.pkl`，写 `OOS/results/{name}/`。目录不存在或缺打分 pkl 时会退出。`run.py` 训练仍传配方文件名。开跑前还需要：覆盖到 2026-08-31 的 `label_2.fea`、特征 fea，以及日历（已有 2026）。
+`backtest.py` 的入参是 `OOS/model` 下的**模型目录名**（如 `ResNet_328`，或融合模型 `ResXGB_328`），不再要求 `OOS/scripts/{Name}.py` 配方；读 `OOS/model/{name}/{name}.pkl`，写 `OOS/results/{name}/`。重复运行更新同目录回测文件，可追加 `--out-dir /absolute/path/results`指定其他目录；不生成协议子目录和holding/coverage文件。模型目录不存在或缺打分 pkl 时会退出。`run.py` 训练仍传配方文件名。回测既有分数需要相应窗口的日历、v4盘口金额表、tick、5分钟价格及复权数据；不重新读取训练特征。`label_2` 的标签仅为事后诊断所需，文件缺失也能进行价格账户回测；标签覆盖缺失不裁剪预测日或持仓。
+
+公共研究回测已接入步骤4、5的先选股后评价及执行状态。`label_2` 按逐日价格账户处理次日无法退出的持仓，真实跌停价、空买一及未知状态也会阻止卖出；期间占用资金和仓位，有报价仍按当前价估值，缺报价才暂估。状态来自13:00及此前60秒内的tick，不使用后续下午数据；标签仅用于事后评价。还需覆盖窗口末日之后一个交易日的tick、5分钟价格、复权及日历，以计算末期收益。完整性及顺延记录保存在原有结果文件中，详见 `mresearch/README.md`。`trade`已接共享状态，IS/OOS窗口和输出绑定有合成验收；全面OOS历史联合验收仍待步骤7，归因与中性化未同步。

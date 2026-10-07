@@ -8,10 +8,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-def _init_weights(module: nn.Module) -> None:
+def _init_weights(module: nn.Module, generator: torch.Generator | None = None) -> None:
     for m in module.modules():
         if isinstance(m, nn.Linear):
-            nn.init.kaiming_normal_(m.weight)
+            nn.init.kaiming_normal_(m.weight, generator=generator)
             if m.bias is not None:
                 nn.init.constant_(m.bias, 0)
         elif isinstance(m, nn.BatchNorm1d):
@@ -31,6 +31,7 @@ class MLPModel(nn.Module):
         hidden_dims: Sequence[int] = (256, 128, 64),
         dropout: float = 0.1,
         output_dim: int = 1,
+        generator: torch.Generator | None = None,
     ):
         super().__init__()
         self.input_bn = nn.BatchNorm1d(input_dim)
@@ -49,7 +50,7 @@ class MLPModel(nn.Module):
             prev = h
         layers.append(nn.Linear(prev, output_dim))
         self.net = nn.Sequential(*layers)
-        _init_weights(self)
+        _init_weights(self, generator)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(self.input_bn(x))
@@ -92,6 +93,7 @@ class ResNetModel(nn.Module):
         res_dims: Sequence[int] = (128, 64),
         dropout: float = 0.2,
         output_dim: int = 1,
+        generator: torch.Generator | None = None,
     ):
         super().__init__()
         if not res_dims:
@@ -108,7 +110,7 @@ class ResNetModel(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(prev, output_dim),
         )
-        _init_weights(self)
+        _init_weights(self, generator)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.input_bn(x)
@@ -129,16 +131,18 @@ def build_model(
     resnet_stem: int = 256,
     resnet_dims: Sequence[int] = (128, 64),
     resnet_dropout: float = 0.2,
+    generator: torch.Generator | None = None,
 ) -> nn.Module:
     arch = arch.lower().strip()
     if arch in ("mlp", "mlpmodel"):
-        return MLPModel(input_dim, hidden_dims=hidden_dims, dropout=dropout)
+        return MLPModel(input_dim, hidden_dims=hidden_dims, dropout=dropout, generator=generator)
     if arch in ("resnet", "resnetmodel"):
         return ResNetModel(
             input_dim,
             stem_dim=resnet_stem,
             res_dims=resnet_dims,
             dropout=resnet_dropout,
+            generator=generator,
         )
     if arch in ("xgb", "xgboost", "xgbregressor"):
         raise ValueError(

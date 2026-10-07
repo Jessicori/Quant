@@ -225,13 +225,48 @@ _LOOKBACK_FEATURES = (
     "amp_td",
     "report_ret_2d",
     "up_limit",
+    "one_word",
     "turnvol_5m",
+    "pv_corr_5m",
+    "aog",
     "f_mkt_cap",
     "f_bp",
+    "amt_entropy_5m",
+    "absret_lag_adj_amt_corr_5m",
+    "ambiguity_amt_ratio_5m",
 )
+
+_LOWFREQ_TOKENS = frozenset({
+    "tsmeanmin", "fipmom", "coskew", "residualmom",
+    "amt_entropy_5m", "absret_lag_adj_amt_corr_5m",
+    "ambiguity_amt_ratio_5m",
+})
+
+
+def _uses_lowfreq_inputs(metadata: Mapping[str, Any]) -> bool:
+    from .pv_fields import formula_tokens
+    return bool(formula_tokens(str(metadata.get("formula") or "")) & _LOWFREQ_TOKENS)
+
+
+def _load_trading_calendar(quant_root: Path) -> list[str]:
+    path = quant_root / "label" / "meta" / "trade_calendar.json"
+    if not path.exists():
+        raise CandidateValidationError(f"low-frequency factors require the trading calendar: {path}")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    dates = payload.get("dates", []) if isinstance(payload, dict) else payload
+    calendar = sorted({_date_text(day) for day in dates})
+    if not calendar:
+        raise CandidateValidationError(f"empty trading calendar: {path}")
+    return calendar
 
 
 def _expression_lookback(expr: Any) -> int:
+    history = getattr(expr, "_history_days", None)
+    if isinstance(history, int):
+        return history + max(
+            (_expression_lookback(a) for a in getattr(expr, "operands", ()) or ()),
+            default=0,
+        )
     best = 0
     delta = getattr(expr, "_delta_time", None)
     if isinstance(delta, int):
@@ -244,8 +279,9 @@ def _expression_lookback(expr: Any) -> int:
 def formula_lookback_days(formula: str) -> int:
     """Trading days of history a formula needs before its first output day.
 
-    ``report_ret_2d`` has no rolling window, but the last announcement may sit
-    months before the validation start, so it still asks for two years of prices.
+    ``report_ret_2d`` and ``aog`` have no rolling window, but the last
+    announcement may sit months before the validation start, so each still
+    asks for two years of prices.
     """
     from .pv_fields import formula_tokens
 
@@ -262,8 +298,10 @@ def formula_lookback_days(formula: str) -> int:
         detected = 0
     else:
         detected = _expression_lookback(expression)
-    if "report_ret_2d" in tokens:
+    if "report_ret_2d" in tokens or "aog" in tokens:
         detected = max(detected, 504)
+    if "absret_lag_adj_amt_corr_5m" in tokens:
+        detected += 20
     return detected
 
 
@@ -566,14 +604,31 @@ def _source_frames(
 
     raw_data = metadata.get("raw_data")
     if raw_data:
-        sources["raw_data"] = _cached_raw_frames(
-            raw_root,
-            raw_data=str(raw_data),
-            availability=availability,
-            start=start,
-            end=end,
-            history_days=history_days,
-        )
+        if _uses_lowfreq_inputs(metadata) and raw_data == "1d":
+            # Only the requested daily inputs are needed. Avoid constructing
+            # every unrelated daily derivative over 37 months of history.
+            from .pv_fields import formula_tokens
+            tokens = formula_tokens(str(metadata["formula"])) | {"close", "volume"}
+            files = _trim_to_window(
+                _daily_file_map(raw_root, availability=availability, raw_data="1d"),
+                start=start, end=end, history_days=history_days,
+            )
+            raw_frames = {}
+            for day, path in files.items():
+                frame = _read_daily_file(path)
+                raw_frames[day] = frame[[c for c in frame.columns if c in tokens]]
+            sources["raw_data"] = _apply_raw_adjustment(
+                raw_frames, _load_raw_adjustment_frames(raw_root, raw_frames=raw_frames)
+            )
+        else:
+            sources["raw_data"] = _cached_raw_frames(
+                raw_root,
+                raw_data=str(raw_data),
+                availability=availability,
+                start=start,
+                end=end,
+                history_days=history_days,
+            )
 
     try:
         field_batches = iter_field_batches(metadata.get("field_batch"))
@@ -586,9 +641,18 @@ def _source_frames(
             field_map, start=start, end=end, history_days=history_days
         )
         # Each batch is its own source so a shared column name fails the merge.
-        sources[f"field_batch[{index}]"] = {
-            day: _read_daily_file(path) for day, path in field_map.items()
-        }
+        if _uses_lowfreq_inputs(metadata):
+            from .pv_fields import formula_tokens
+            tokens = formula_tokens(str(metadata["formula"]))
+            frames = {}
+            for day, path in field_map.items():
+                frame = _read_daily_file(path)
+                frames[day] = frame[[c for c in frame.columns if c in tokens]]
+            sources[f"field_batch[{index}]"] = frames
+        else:
+            sources[f"field_batch[{index}]"] = {
+                day: _read_daily_file(path) for day, path in field_map.items()
+            }
 
     if not sources:
         raise CandidateValidationError("metadata must define raw_data or field_batch")
@@ -603,9 +667,14 @@ def _merge_source_frames(
     start: str,
     end: str,
     max_backtrack_days: int,
+    trading_calendar: list[str] | None = None,
 ) -> tuple[list[str], list[str], list[str], np.ndarray, np.ndarray, int]:
     source_days = [set(frames) for frames in sources.values()]
-    available_days = sorted(set.intersection(*source_days))
+    if trading_calendar is None:
+        available_days = sorted(set.intersection(*source_days))
+    else:
+        present = set.union(*source_days)
+        available_days = [d for d in trading_calendar if min(present) <= d <= end]
     if not available_days:
         raise CandidateValidationError("no overlapping dates across factor sources")
 
@@ -618,7 +687,7 @@ def _merge_source_frames(
 
     merged: dict[str, pd.DataFrame] = {}
     for day in all_days:
-        pieces = [sources[name][day] for name in sources]
+        pieces = [sources[name].get(day, pd.DataFrame()) for name in sources]
         columns: set[str] = set()
         for piece in pieces:
             overlap = columns.intersection(piece.columns)
@@ -640,14 +709,31 @@ def _merge_source_frames(
         frame = merged[day]
         available = np.ones(len(codes), dtype=bool)
         for source in sources.values():
+            piece = source.get(day)
+            present_codes = set(piece.index) if piece is not None else set()
             available &= np.asarray(
-                [code in source[day].index for code in codes], dtype=bool
+                [code in present_codes for code in codes], dtype=bool
             )
         source_available[day_i] = available
         for name in frame.columns:
             j = feature_to_i[name]
             indices = [code_to_i[code] for code in frame.index]
             arr[day_i, j, indices] = frame[name].to_numpy(dtype=np.float32)
+    if trading_calendar is not None and "close" in feature_to_i:
+        close = arr[:, feature_to_i["close"]].astype(np.float64)
+        ret = np.full_like(close, np.nan)
+        valid = np.isfinite(close[1:]) & (close[1:] > 0)
+        valid &= np.isfinite(close[:-1]) & (close[:-1] > 0)
+        if "volume" in feature_to_i:
+            volume = arr[1:, feature_to_i["volume"]]
+            valid &= np.isfinite(volume) & (volume > 0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ret[1:] = np.where(valid, close[1:] / close[:-1] - 1, np.nan)
+        if "ret_1d" in feature_to_i:
+            arr[:, feature_to_i["ret_1d"]] = ret
+        else:
+            feature_names.append("ret_1d")
+            arr = np.concatenate([arr, ret[:, None, :].astype(arr.dtype)], axis=1)
     return all_days, feature_names, codes, arr, source_available, len(history_days)
 
 
@@ -706,6 +792,9 @@ def evaluate_factor_values(
     # D-1.  Load one additional source day so its rolling calculation has the
     # normal requested lookback when that prior-day result is evaluated.
     source_history_days = max_backtrack_days + (availability == "daily")
+    trading_calendar = _load_trading_calendar(quant_root) if _uses_lowfreq_inputs(metadata) else None
+    if trading_calendar is not None and (start < trading_calendar[0] or end > trading_calendar[-1]):
+        raise CandidateValidationError("validation window is outside the trading calendar")
     sources = _source_frames(
         metadata,
         quant_root=quant_root,
@@ -724,6 +813,8 @@ def evaluate_factor_values(
         start,
         end,
         source_history_days,
+        tuple(trading_calendar) if trading_calendar is not None else None,
+        str(metadata["formula"]) if trading_calendar is not None else None,
     )
     merged = _MERGED_DATA_CACHE.get(cache_key)
     if merged is None:
@@ -732,6 +823,7 @@ def evaluate_factor_values(
             start=start,
             end=end,
             max_backtrack_days=source_history_days,
+            trading_calendar=trading_calendar,
         )
         _MERGED_DATA_CACHE[cache_key] = merged
     days, feature_names, codes, values, source_available, history_len = merged
@@ -821,6 +913,8 @@ def evaluate_factor_values(
                 feature_names,
             ),
         )
+        if trading_calendar is not None:
+            data.trading_calendar = pd.to_datetime(trading_calendar)
         result = expression.evaluate(data).detach().cpu().numpy()
     except Exception as exc:
         raise CandidateValidationError(
@@ -903,11 +997,16 @@ def load_labels(path: Path, *, start: str, end: str) -> pd.DataFrame:
     missing = required - set(frame.columns)
     if missing:
         raise CandidateValidationError(f"label missing columns: {sorted(missing)}")
-    frame = frame[["date", "code", "y"]].copy()
-    frame["date"] = frame["date"].map(_date_text)
+    # A long label panel repeats the same date for every stock. Convert
+    # distinct dates once, then normalize only rows inside the window.
+    date_map = {day: _date_text(day) for day in frame["date"].drop_duplicates()}
+    dates = frame["date"].map(date_map)
+    keep = (dates >= start) & (dates <= end)
+    frame = frame.loc[keep, ["date", "code", "y"]].copy()
+    frame["date"] = dates[keep]
     frame = _normalise_code_column(frame)
     frame["y"] = pd.to_numeric(frame["y"], errors="coerce")
-    return frame[(frame["date"] >= start) & (frame["date"] <= end)].reset_index(drop=True)
+    return frame.reset_index(drop=True)
 
 
 def _safe_corr(x: np.ndarray, y: np.ndarray) -> float:

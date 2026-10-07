@@ -1,6 +1,7 @@
 """单折训练循环。"""
 from __future__ import annotations
 
+import random
 from pathlib import Path
 from typing import List, Optional, Sequence
 
@@ -26,6 +27,7 @@ def _eval_xgb_valid(
     top_pct: float,
     ic_weight: float,
     top_weight: float,
+    criterion: str = "ic_top",
 ) -> tuple[float, float, float]:
     scores, ics, tops = [], [], []
     for date in valid_dates:
@@ -42,6 +44,7 @@ def _eval_xgb_valid(
             top_pct=top_pct,
             ic_weight=ic_weight,
             top_weight=top_weight,
+            criterion=criterion,
         )
         scores.append(sc)
         ics.append(ic)
@@ -72,6 +75,7 @@ def train_one_fold_xgb(
     top_pct: float = 0.10,
     ic_weight: float = 1.0,
     top_weight: float = 10.0,
+    criterion: str = "ic_top",
     tag: str = "",
 ) -> object:
     """XGBRegressor(MSE) + 与 MLP 相同的 valid_criterion 早停，joblib 落盘。
@@ -141,6 +145,7 @@ def train_one_fold_xgb(
             top_pct=top_pct,
             ic_weight=ic_weight,
             top_weight=top_weight,
+            criterion=criterion,
         )
         print(
             f"{prefix}[{trees_done:>3}/{n_estimators}] "
@@ -172,6 +177,7 @@ def train_one_fold_xgb(
             top_pct=top_pct,
             ic_weight=ic_weight,
             top_weight=top_weight,
+            criterion=criterion,
         )
 
     model = load_xgb_model(model_path)
@@ -183,6 +189,30 @@ def train_one_fold_xgb(
     return model
 
 
+def apply_train_seed(seed: int, device: str) -> tuple[torch.Generator, torch.Generator]:
+    """Seed one fold from the caller seed. Parallel folds do not offset it.
+
+    Weight init and date shuffle each get a generator started at ``seed``.
+    CUDA seeding touches only ``device``, so another fold on a different GPU
+    is not reseeded. ``torch.manual_seed`` is avoided because it resets every GPU.
+    """
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be an integer >= 0, got {seed!r}")
+    random.seed(seed)
+    np.random.seed(seed)
+    init_g = torch.Generator()
+    init_g.manual_seed(seed)
+    shuffle_g = torch.Generator()
+    shuffle_g.manual_seed(seed)
+    if str(device).startswith("cuda") and torch.cuda.is_available():
+        index = torch.device(device).index
+        if index is None:
+            index = torch.cuda.current_device()
+        with torch.cuda.device(index):
+            torch.cuda.manual_seed(seed)
+    return init_g, shuffle_g
+
+
 def train_one_fold(
     store: FeatureLabelStore,
     train_dates: Sequence[str],
@@ -190,6 +220,7 @@ def train_one_fold(
     model_path: Path,
     *,
     device: str,
+    seed: int = 42,
     lr: float,
     max_epochs: int,
     patience: int,
@@ -197,6 +228,7 @@ def train_one_fold(
     top_pct: float = 0.10,
     ic_weight: float = 1.0,
     top_weight: float = 10.0,
+    criterion: str = "ic_top",
     arch: str = "mlp",
     mlp_hidden: Sequence[int] = (256, 128, 64),
     mlp_dropout: float = 0.1,
@@ -207,10 +239,12 @@ def train_one_fold(
     tqdm_position: Optional[int] = None,
 ) -> torch.nn.Module:
     prefix = f"{tag} " if tag else ""
+    init_g, shuffle_g = apply_train_seed(seed, device)
     train_loader = Data.DataLoader(
         dataset=list(train_dates),
         batch_size=batch_size,
         shuffle=True,
+        generator=shuffle_g,
     )
     valid_loader = Data.DataLoader(
         dataset=list(valid_dates),
@@ -226,6 +260,7 @@ def train_one_fold(
         resnet_stem=resnet_stem,
         resnet_dims=resnet_dims,
         resnet_dropout=resnet_dropout,
+        generator=init_g,
     )
     optimizer = torch.optim.Adam(net.parameters(), lr=lr)
     net.to(device)
@@ -296,6 +331,7 @@ def train_one_fold(
                     top_pct=top_pct,
                     ic_weight=ic_weight,
                     top_weight=top_weight,
+                    criterion=criterion,
                 )
                 scores.append(sc)
                 ics.append(ic)

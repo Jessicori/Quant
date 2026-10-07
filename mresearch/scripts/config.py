@@ -30,7 +30,7 @@ class Config:
     resnet_dims: List[int] = field(default_factory=lambda: [128, 64])
     resnet_dropout: float = 0.2
     # XGB: Ubiquant 式 XGBRegressor(MSE)；标签与 MLP 相同（MAD+zscore 连续 y）
-    # 早停与 MLP 相同：valid_criterion（IC + Top），patience 按树数
+    # 早停与 MLP 相同：label_3 为 Rank IC，其他标签为 IC + Top。patience 按树数
     # 超参面向 ~200 维、多窗口共线（旧 40 维是 depth=6 / colsample=0.8 / min_child=1）
     xgb_objective: str = "reg:squarederror"
     xgb_relevance_bins: int = 31  # unused; kept so old configs still construct
@@ -140,6 +140,7 @@ def build_config(
     mlp_hidden: Optional[str] = None,
     smoke: bool = False,
     no_parallel: bool = False,
+    seed: Optional[int] = None,
 ) -> Config:
     cfg = Config(smoke=smoke)
     if features:
@@ -180,6 +181,10 @@ def build_config(
         cfg.cuda_device = cfg.train_devices[0]
     if no_parallel:
         cfg.parallel_folds = False
+    if seed is not None:
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be an integer >= 0, got {seed!r}")
+        cfg.seed = seed
     if smoke:
         cfg.test_seasons = cfg.test_seasons[:1]
         cfg.max_epochs = cfg.smoke_epochs

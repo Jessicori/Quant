@@ -158,7 +158,7 @@ y(D+H-1) 非有限 → 往后推到下一个有限 y；没有则 NaN
 python3 /home/wzw/Quant/label/compute_label_2_h.py --horizon 21,63
 ```
 
-写出 `label/label_2_h21/`、`label/label_2_h63/` 日文件，长表 `label/label_2_h21.fea`、`label_2_h63.fea`，规格 `meta/label_2_h{H}_spec.json`。测试：`python3 -m pytest tests/test_label_2_h.py`
+写出 `label/label_2_h21/`、`label/label_2_h63/` 日文件，长表 `label/label_2_h21.fea`、`label_2_h63.fea`，规格 `meta/label_2_h{H}_spec.json`。
 
 21 日正式价比请用 `compute_label_3.py`，不要把 h21 当评价标签。
 
@@ -275,3 +275,45 @@ python3 -m pytest tests/test_label_2.py tests/test_label_3.py tests/test_limit_u
 python3 /home/wzw/Quant/label/compute_label_2.py --smoke
 python3 /home/wzw/Quant/label/compute_label_3.py --smoke
 ```
+
+---
+
+## 标签时间信息（2026-10-06，步骤 1）
+
+`timing.py` 单独生成时间附表，不修改正式标签日文件、长表或 `meta/*_spec.json`。
+目前只处理 `label_2`、`label_3`；`label_1` 的因子研究调用方保持原接口，本轮不改变其训练协议。
+
+- `label_2_schedule(dates, calendar)` 按交易日历推导一日标签的正常计划日期，不要求逐股存储。
+- `TimingBuilder.build(date, label, reference=...)` 在需要检查异常取价或长标签顺延时重建时间信息。
+- `compute_label_3.find_sell_prices(..., return_dates=True)` 返回 `p_sell, actual_exit_date`；默认仍只返回价格 Series，兼容原调用。
+- `read_timing(path, require_available=False)` 校验附表结构、键唯一和时间先后。`require_available=True` 还要求有限标签通过原值对账、具有可靠时间及非空可用时刻；此接口尚未接入训练。
+
+附表采用 Arrow IPC `.fea`，键为 `label_version, date, code`，包含入场、计划退出、实际采用的退出时间、选中 bar 的时间、状态、复权缺失/取价回退标记，以及 `y_reconstructed, y_reference, value_match`。
+`label_version` 标识公式；具体源数据与实现版本由同目录 `manifest.json` 的 SHA-256 记录绑定。
+`--reference` 必须是原 `date, code, y` 长表，有限数值按 `atol=rtol=1e-12` 核对。重建值与原值不符的行不可标为时间可靠。
+
+时间语义：标准 `13:05 open` 仍按原定义代理 13:00；回退到其他 bar 时保留所选 bar 的结束时刻作为保守时间上界，不冒称精确成交时刻。所有时间带 `Asia/Shanghai` 时区。
+
+收益实现不证明供应商数据已经到达。默认 `label_available_at=NaT`、`availability_basis=unknown`；只有显式指定 `--availability-delay` 时，才按“所选退出 bar 结束时间 + 指定延迟”填入研究假设，并标记 `assumed_bar_end_plus_delay`。该假设需要覆盖价格、复权等全部依赖的延迟，并非实测到达时间。本次验收没有采用这个假设，也未决定步骤 3 的训练截止规则。
+
+状态区分：
+
+- `realized / realized_extended`：正常或顺延后取得退出价。
+- `pending`：计划退出日在明确观察截止之后。
+- `calendar_exhausted`：日历不够，不能据此推断收益尚未兑现。
+- `invalid_entry_price / no_exit_price`：无有效入场价，或观察窗口内未找到退出价；不宣称真实停牌或永不复牌。
+- `missing_entry_source / missing_exit_source / source_gap`：源文件缺失。
+- `realized_with_source_gap / realized_with_adjustment_fallback`：可重建数值，但时序或复权证据不足，不标为可靠。
+
+`--observation-end` 是明确的、已观察到的最后交易日；程序不读取其后的行情。尾端尚未知计划退出日股票池时，只能记录入场日及参考标签中可识别的代码；这不是推理候选池。完全无法识别代码的缺文件日显式报错并记入不完整 manifest，不伪造证券行。
+
+示例（输出目录必须不存在；必须显式指定日期，不默认启动全历史任务）：
+
+```bash
+python3 label/timing.py \
+  --label label_3 --dates 20240102 --observation-end 20240208 \
+  --reference label/label_3.fea \
+  --out-dir mresearch/results/my_timing_check
+```
+
+原标签生成脚本保持只写原 `code,y` 日文件的行为。附表通过以上独立入口生成，避免因生成附表而刷新正式值表或规格。历史全量附表尚未生成。

@@ -53,6 +53,13 @@ def test_unbounded_filter_returns_every_member():
     assert mod.filter_members_by_id_range(members, None, None) == members
 
 
+def test_filter_skips_deprecated_numbers_and_keeps_columns():
+    members = [_member("FL000001"), _member("FL000003")]
+    kept = mod.filter_members_by_id_range(members, 1, 3, skip_numbers={2})
+    assert [item["factor_id"] for item in kept] == ["FL000001", "FL000003"]
+    assert [item["column_name"] for item in kept] == ["F001", "F003"]
+
+
 def test_filter_rejects_gaps_and_reversed_bounds():
     members = [_member("FL000001"), _member("FL000003")]
     with pytest.raises(RuntimeError, match="FL000002"):

@@ -14,10 +14,13 @@ def valid_criterion(
     top_pct: float = 0.10,
     ic_weight: float = 1.0,
     top_weight: float = 10.0,
+    criterion: str = "ic_top",
 ) -> Tuple[float, float, float]:
-    """
-    无 can_trade_amt 时：IC + 等权 top_pct 收益。
-    返回 (score, ic, top_return)
+    """验证早停分数。
+
+    ``ic_top``：Pearson IC + 等权 top_pct 收益。
+    ``rank_ic``：只使用 Spearman Rank IC，不把 top 收益计入分数。
+    返回 (score, ic, top_return)。后两项始终算出，供日志对照。
     """
     df = pd.concat(
         [pred_y.rename("pred_y"), real_y.rename("real_y")],
@@ -33,6 +36,13 @@ def valid_criterion(
     top_ret = float(top["real_y"].mean())
     if np.isnan(top_ret):
         top_ret = 0.0
+    if criterion == "rank_ic":
+        rank_ic = float(df["pred_y"].rank().corr(df["real_y"].rank()))
+        if np.isnan(rank_ic):
+            rank_ic = 0.0
+        return rank_ic, ic, top_ret
+    if criterion != "ic_top":
+        raise ValueError(f"unknown early-stop criterion: {criterion}")
     score = ic_weight * ic + top_weight * top_ret
     return score, ic, top_ret
 

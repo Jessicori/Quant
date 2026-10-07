@@ -2,10 +2,12 @@
 
 Turnover uses PIT float A-shares. Limit-up and limit-down days are detected
 from unadjusted prices. ``up_limit`` is 1 on a limit-up close, 0 on any other
-bar with volume, and empty on a halt. ``turnvol_5m`` is the sample standard
-deviation of 5-minute volume divided by the same float A-shares. Announcement
-returns use the three statements' ACTUAL_ANN_DATE. Missing financial files
-leave the new columns as NaN.
+bar with volume, and empty on a halt. ``one_word`` is 1 on a one-word limit
+bar, 0 on any other bar with volume, and empty on a halt. ``turnvol_5m`` is
+the sample standard deviation of 5-minute volume divided by the same float
+A-shares. ``pv_corr_5m`` is the correlation of 5-minute close and volume.
+Announcement returns and the announcement open gap use the three statements'
+ACTUAL_ANN_DATE. Missing financial files leave those columns as NaN.
 """
 
 from __future__ import annotations
@@ -16,11 +18,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .lowfreq_fields import MINUTE_FEATURES, minute_lowfreq_fields
+
 _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TURN_FEATURES = frozenset({"turn", "turn_x"})
 _AMPLITUDE_FEATURES = frozenset({"ret_1d_td", "amp_td"})
 _LIMIT_UP_FEATURES = frozenset({"up_limit"})
+_ONE_WORD_FEATURES = frozenset({"one_word"})
 _TURNVOL_FEATURES = frozenset({"turnvol_5m"})
+_PV_CORR_FEATURES = frozenset({"pv_corr_5m"})
+_AOG_FEATURES = frozenset({"aog"})
 _SHARE_CACHE: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]] = {}
 _ANN_CACHE: dict[str, dict[str, np.ndarray]] = {}
 _UNADJ_DAY_CACHE: dict[tuple[str, str, str], pd.DataFrame] = {}
@@ -103,6 +110,39 @@ def limit_halt_mask(
         day: halt | up | down
         for day, (halt, up, down) in _daily_trade_flags(frames, codes).items()
     }
+
+
+def one_word_values(
+    frames: dict[str, pd.DataFrame],
+    codes: list[str],
+) -> dict[str, np.ndarray]:
+    """1 on a one-word limit bar, 0 on any other bar with volume, NaN if halted.
+
+    One-word means the unadjusted open, high, low and close are the same price
+    and the close is a limit-up or limit-down under ``_daily_trade_flags``.
+    A limit day that still has a range stays 0.
+    """
+    values: dict[str, np.ndarray] = {}
+    for day, (halt, up, down) in _daily_trade_flags(frames, codes).items():
+        frame = frames[day]
+        column = np.full(len(codes), np.nan, dtype=np.float64)
+        needed = ("open", "high", "low", "close")
+        if any(name not in frame.columns for name in needed):
+            values[day] = column
+            continue
+        prices = {
+            name: frame[name].reindex(codes).to_numpy(dtype=np.float64)
+            for name in needed
+        }
+        flat = np.isfinite(prices["open"])
+        for left, right in (("high", "low"), ("open", "close"), ("open", "high")):
+            flat = flat & np.isfinite(prices[left]) & np.isfinite(prices[right])
+            flat = flat & (np.abs(prices[left] - prices[right]) <= 1e-3)
+        traded = ~halt
+        column[traded] = 0.0
+        column[traded & flat & (up | down)] = 1.0
+        values[day] = column
+    return values
 
 
 def limit_up_values(
@@ -257,6 +297,64 @@ def announcement_returns(
     return out
 
 
+def announcement_open_gaps(
+    financial_root: Path,
+    codes: list[str],
+    days: list[str],
+    open_: np.ndarray,
+    close: np.ndarray,
+) -> np.ndarray:
+    """Sticky open gap after each consolidated announcement, minus the cross-section.
+
+    ``open_`` and ``close`` are shaped (T, S) and aligned to ``days``. S is the
+    first trading day strictly after ACTUAL_ANN_DATE. The stock gap is that
+    day's adjusted open over the previous adjusted close, minus the equal-weight
+    gap of every finite stock that day. It becomes visible on S and stays until
+    the next visible announcement.
+    """
+    announcements = _announcement_dates(financial_root)
+    out = np.full((len(days), len(codes)), np.nan, dtype=np.float64)
+    if len(days) < 2:
+        return out
+    with np.errstate(divide="ignore", invalid="ignore"):
+        overnight = open_[1:] / close[:-1] - 1.0
+    good = np.isfinite(overnight) & np.isfinite(close[:-1]) & (close[:-1] > 0)
+    overnight = np.where(good, overnight, np.nan)
+    market = np.full(len(days), np.nan, dtype=np.float64)
+    with np.errstate(all="ignore"):
+        market[1:] = np.nanmean(overnight, axis=1)
+    day_arr = np.array(days, dtype=str)
+    for code_i, code in enumerate(codes):
+        dates = announcements.get(code)
+        if dates is None or len(dates) == 0:
+            continue
+        visible_at: list[int] = []
+        event_gap: list[float] = []
+        for announcement in dates:
+            next_i = int(np.searchsorted(day_arr, announcement, side="right"))
+            if next_i <= 0 or next_i >= len(days):
+                continue
+            gap = overnight[next_i - 1, code_i]
+            bench = market[next_i]
+            if not np.isfinite(gap) or not np.isfinite(bench):
+                continue
+            visible_at.append(next_i)
+            event_gap.append(float(gap - bench))
+        if not visible_at:
+            continue
+        order = np.argsort(np.array(visible_at), kind="mergesort")
+        visible = np.array(visible_at, dtype=int)[order]
+        gaps = np.array(event_gap, dtype=np.float64)[order]
+        keep = np.ones(len(visible), dtype=bool)
+        keep[:-1] = visible[:-1] != visible[1:]
+        visible = visible[keep]
+        gaps = gaps[keep]
+        pos = np.searchsorted(visible, np.arange(len(days)), side="right") - 1
+        valid = pos >= 0
+        out[valid, code_i] = gaps[pos[valid]]
+    return out
+
+
 def _read_unadjusted_frames(
     raw_root: Path,
     availability: str,
@@ -327,6 +425,54 @@ def minute_turnover_std(
     return out
 
 
+def minute_price_volume_corr(
+    raw_root: Path,
+    availability: str,
+    days: list[str],
+    codes: list[str],
+) -> np.ndarray:
+    """Pearson correlation of 5-minute close and volume.
+
+    Bars with volume at or below 0 are dropped. A name with fewer than eight
+    remaining bars, or with no variation in price or volume, is empty.
+    """
+    out = np.full((len(days), len(codes)), np.nan, dtype=np.float64)
+    code_index = {code: index for index, code in enumerate(codes)}
+    for row, day in enumerate(days):
+        path = raw_root / "5m" / "fea" / f"sz_{availability}_{day}.fea"
+        if not path.is_file():
+            continue
+        frame = pd.read_feather(path, columns=["symbol", "close", "volume"])
+        symbol = (
+            frame["symbol"].astype(str).str.strip().str.lower().str.replace(
+                r"^szse\.", "sz.", regex=True
+            )
+        )
+        close = pd.to_numeric(frame["close"], errors="coerce")
+        volume = pd.to_numeric(frame["volume"], errors="coerce")
+        keep = close.notna() & volume.notna() & (volume > 0)
+        grouped_close = close[keep].groupby(symbol[keep], sort=False)
+        grouped_volume = volume[keep].groupby(symbol[keep], sort=False)
+        count = grouped_close.count()
+        enough = count >= 8
+        close_std = grouped_close.std(ddof=1)
+        volume_std = grouped_volume.std(ddof=1)
+        mean_close = grouped_close.mean()
+        mean_volume = grouped_volume.mean()
+        centered_close = close[keep] - symbol[keep].map(mean_close)
+        centered_volume = volume[keep] - symbol[keep].map(mean_volume)
+        cov = (centered_close * centered_volume).groupby(symbol[keep], sort=False).sum()
+        denom = (count - 1).clip(lower=1) * close_std * volume_std
+        corr = cov / denom
+        corr = corr.where(enough & (close_std > 0) & (volume_std > 0))
+        for name, value in corr.items():
+            column = code_index.get(str(name))
+            if column is None or not np.isfinite(value):
+                continue
+            out[row, column] = float(value)
+    return out
+
+
 def extra_pv_features(
     formula: str,
     *,
@@ -347,7 +493,11 @@ def extra_pv_features(
         "amp_td",
         "report_ret_2d",
         "up_limit",
+        "one_word",
         "turnvol_5m",
+        "pv_corr_5m",
+        "aog",
+        *MINUTE_FEATURES,
     )
     needed = [name for name in feature_order if name in tokens]
     if not needed:
@@ -360,7 +510,15 @@ def extra_pv_features(
     if not real_days:
         return out
     raw_slice = slice(warmup_padding, None)
-    wants_trade = bool(tokens & (_TURN_FEATURES | _AMPLITUDE_FEATURES | _LIMIT_UP_FEATURES))
+    minute_needed = [name for name in needed if name in MINUTE_FEATURES]
+    if minute_needed:
+        for name, column in minute_lowfreq_fields(
+            raw_root, availability, real_days, codes, minute_needed
+        ).items():
+            out[name][raw_slice] = column
+    wants_trade = bool(
+        tokens & (_TURN_FEATURES | _AMPLITUDE_FEATURES | _LIMIT_UP_FEATURES | _ONE_WORD_FEATURES)
+    )
     frames: dict[str, pd.DataFrame] = {}
     if wants_trade:
         frames = _read_unadjusted_frames(raw_root, availability, real_days)
@@ -372,6 +530,14 @@ def extra_pv_features(
             if values is not None:
                 column[row] = values
         out["up_limit"][raw_slice] = column.astype(np.float32)
+    if tokens & _ONE_WORD_FEATURES:
+        word_values = one_word_values(frames, codes)
+        column = np.full((len(real_days), len(codes)), np.nan, dtype=np.float64)
+        for row, day in enumerate(real_days):
+            word = word_values.get(day)
+            if word is not None:
+                column[row] = word
+        out["one_word"][raw_slice] = column.astype(np.float32)
     if tokens & _TURNVOL_FEATURES:
         shares = asof_float_shares(
             raw_root / "financial" / "fea" / "equity_structure",
@@ -384,6 +550,13 @@ def extra_pv_features(
             real_days,
             codes,
             shares,
+        ).astype(np.float32)
+    if tokens & _PV_CORR_FEATURES:
+        out["pv_corr_5m"][raw_slice] = minute_price_volume_corr(
+            raw_root,
+            availability,
+            real_days,
+            codes,
         ).astype(np.float32)
     if wants_trade and tokens & (_TURN_FEATURES | _AMPLITUDE_FEATURES):
         masks = limit_halt_mask(frames, codes)
@@ -434,4 +607,16 @@ def extra_pv_features(
                 close[raw_slice].astype(np.float64),
             )
             out["report_ret_2d"][raw_slice] = report.astype(np.float32)
+    if "aog" in out:
+        open_ = _column(values, feature_names, "open")
+        close = _column(values, feature_names, "close")
+        if open_ is not None and close is not None:
+            gaps = announcement_open_gaps(
+                raw_root / "financial",
+                codes,
+                real_days,
+                open_[raw_slice].astype(np.float64),
+                close[raw_slice].astype(np.float64),
+            )
+            out["aog"][raw_slice] = gaps.astype(np.float32)
     return out

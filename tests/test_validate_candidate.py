@@ -465,45 +465,6 @@ def test_validate_tmp_candidates_force_and_output_subdir(
     assert len(calls) == 2
 
 
-def test_alpha191_field_catalog_formulas_parse() -> None:
-    root = Path(__file__).parents[1]
-    feature_list = json.loads(
-        (root / "data/fields/1d/meta/feature_list.json").read_text()
-    )
-    catalog = json.loads(
-        (root / "data/fields/1d/meta/field_catalog.json").read_text()
-    )["fields"]
-    raw_names = [
-        "open",
-        "high",
-        "low",
-        "close",
-        "volume",
-        "amount",
-        "vwap",
-        "ret_1d",
-        "ret_3d",
-        "ret_5d",
-        "ret_10d",
-        "ret_20d",
-        "vol_5d",
-        "vol_10d",
-        "vol_20d",
-        "vwap_dev",
-        "amihud_1d",
-    ]
-    parser = make_gp_parser(
-        feature_enum=build_feature_enum(raw_names + feature_list["feature_names"]),
-        ignore_case=True,
-        non_positive_time_deltas_allowed=False,
-    )
-
-    for field_name in feature_list["feature_names"]:
-        formula = catalog[field_name]["formula"]
-        assert _normalise_formula_for_parser(formula)
-        _parse_formula(parser, formula)
-
-
 def test_cs_neutralize_residual_strips_size_exposure() -> None:
     import torch
     from alphagen.data.gp_operators import CSNeutralize

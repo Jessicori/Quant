@@ -36,6 +36,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="已废弃：OOS 只读 label/tradable_mask.fea，禁止从这里重建",
     )
+    p.add_argument("--out-dir", type=Path, default=None, help="结果目录；默认直接写results/{model}并更新回测文件")
     return p.parse_args()
 
 
@@ -65,7 +66,7 @@ def main() -> None:
         bt.resolve_pred_path(model_name)
     except FileNotFoundError as exc:
         raise SystemExit(f"打分文件缺失: {exc}")
-    # 选股/可买/零成本仍走官方 backtest_one。OOS 只有一档，不画三档净值对比。
+    # 复用公共研究引擎及其标签对应路径；OOS只有一档，不画三档净值对比。
     bt.save_nav_all_png = lambda *a, **k: None
     spec = next(iter(oos.CAPITAL_SPECS.values()))
     print(
@@ -78,6 +79,7 @@ def main() -> None:
         model_name,
         rebuild_mask=args.rebuild_mask,
         label_path=oos.LABEL_PATH,
+        out_dir=args.out_dir,
     )
 
 

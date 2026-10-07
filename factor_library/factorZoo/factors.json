@@ -1,8 +1,8 @@
 {
   "schema_version": "5",
-  "exported_at": "2026-10-03T14:13:21+00:00",
-  "factor_count": 378,
-  "active_factor_count": 377,
+  "exported_at": "2026-10-07T03:45:07+00:00",
+  "factor_count": 387,
+  "active_factor_count": 386,
   "factor_versions": [
     {
       "record_id": "TMP-20260903-001",
@@ -14481,6 +14481,914 @@
         "published_name": "mmt_intraday_M",
         "source": "中金《量化多因子系列（7）：价量因子手册》2022-08-10",
         "window": "21 个交易日，日内收益 (close-open)/open 求和"
+      }
+    },
+    {
+      "record_id": "TMP-20261005-001",
+      "factor_id": "FL000379",
+      "version": 1,
+      "source_candidate_id": "TMP-20261005-001",
+      "parent_factor_id": null,
+      "name": "ideal_amp_20",
+      "meaning": "理想振幅。最近 20 个交易日里去掉停牌和一字涨跌停。日振幅是最高价/最低价减一。有效日少于 10 天则为空。在有效日中按收盘价取最高的 floor(有效日数×0.25) 天和最低的同样天数，两段振幅均值相减。一字板是未复权开盘、最高、最低、收盘为同一价格，且收在涨停或跌停；有波动区间的涨跌停仍保留。因子值保持公式原值，券商方向 −1 记在 extra.broker_direction。来源：开源证券《振幅因子的隐藏结构》2020-05-16，月报跟踪口径 λ=25%。含义：高价那几天的振幅多半是追涨和恐慌，低价那几天的振幅几乎没有同样的预测力，两者相减去掉这只股票本来就波动大的水平。",
+      "formula": "IdealAmp(close, high/low-1, one_word, 20)",
+      "source_type": "manual",
+      "expression_hash": "d0722c17bc1090b07c955ced0257ab5217ff5017b6c1d94f428e5fc8486a66bc",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-05T20:40:00+08:00",
+      "validated_at": "2026-10-05T13:55:13+00:00",
+      "promoted_at": "2026-10-05T13:55:40+00:00",
+      "created_at": "2026-10-05T13:55:13+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000379/v1.parquet",
+      "validation_ic": -0.05217232043181898,
+      "validation_icir": -1.3197253079089855,
+      "validation_missing_rate": 0.003283284837813704,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.05217232043181898,
+        "validation_icir": -1.3197253079089855,
+        "validation_missing_rate": 0.003283284837813704
+      },
+      "extra": {
+        "broker_direction": -1,
+        "published_name": "ideal_amplitude",
+        "source": "开源证券《市场微观结构研究系列（7）：振幅因子的隐藏结构》2020-05-16",
+        "window": "20 个交易日，λ=25%"
+      }
+    },
+    {
+      "record_id": "TMP-20261005-003",
+      "factor_id": "FL000380",
+      "version": 1,
+      "source_candidate_id": "TMP-20261005-003",
+      "parent_factor_id": null,
+      "name": "aog",
+      "meaning": "公告次日高开。D 是利润表、资产负债表、现金流量表中 STATEMENT_TYPE=1 的 ACTUAL_ANN_DATE。S 是 D 之后的第一个交易日。个股跳空是后复权开盘相对前一交易日后复权收盘减一，再减去当天深市截面里所有有限隔夜收益的等权均值。从 S 起持有到下一次这样的公告。同一天可见的多份公告保留后一份。因子值保持公式原值，券商方向 +1 记在 extra.broker_direction。来源：国信《动量类因子全解析》的 AOG。原文超额用中证 500，这里用深市等权，因为本地没有同一套指数。含义：开盘高开表示市场在第一时间接受了这份报表，价格没有当天消化完。",
+      "formula": "aog",
+      "source_type": "manual",
+      "expression_hash": "9c85c50a4362f687cd4507771ba81db5cf50eaa0b3008f4f943f77ba3ac6386b",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-05T20:40:00+08:00",
+      "validated_at": "2026-10-05T14:02:27+00:00",
+      "promoted_at": "2026-10-05T14:02:55+00:00",
+      "created_at": "2026-10-05T14:02:27+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000380/v1.parquet",
+      "validation_ic": 0.006762598765325805,
+      "validation_icir": 0.4977822595178884,
+      "validation_missing_rate": 0.014634699147647085,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": 0.006762598765325805,
+        "validation_icir": 0.4977822595178884,
+        "validation_missing_rate": 0.014634699147647085
+      },
+      "extra": {
+        "broker_direction": 1,
+        "published_name": "AOG",
+        "source": "国信金工《动量类因子全解析》；Zhou 等 2012",
+        "window": "公告后第一个交易日的隔夜跳空，持有到下一次公告"
+      }
+    },
+    {
+      "record_id": "TMP-20261005-004",
+      "factor_id": "FL000381",
+      "version": 1,
+      "source_candidate_id": "TMP-20261005-004",
+      "parent_factor_id": null,
+      "name": "pv_corr_avg_20",
+      "meaning": "日内价量相关的 20 日均值。每个交易日用全日 48 根 5 分钟线，计算收盘价和成交量的相关系数。成交量不大于 0 的 bar 去掉；剩下少于 8 根，或价格、成交量没有波动，则当天为空。空值超过窗口一半则整窗为空。不做截面标准化，也不对 20 日反转取残差。5 分钟是近似，不是原文的 1 分钟。因子值保持公式原值，券商方向 −1 记在 extra.broker_direction。来源：东吴证券 2020-02-23 的 PV_corr_avg。含义：相关系数低表示价量反向，对应放量下跌、缩量上涨，和短端反转是同一件事。",
+      "formula": "Mean(pv_corr_5m, 20)",
+      "source_type": "manual",
+      "expression_hash": "c75a82395549c41ae2909dd82ce1a9f021fc045ebb99f44cce1dee0bb1b292e5",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-05T20:40:00+08:00",
+      "validated_at": "2026-10-05T14:07:28+00:00",
+      "promoted_at": "2026-10-05T14:07:55+00:00",
+      "created_at": "2026-10-05T14:07:28+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000381/v1.parquet",
+      "validation_ic": -0.011120680680516694,
+      "validation_icir": -0.5303916229590998,
+      "validation_missing_rate": 0.0037355366003888734,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.011120680680516694,
+        "validation_icir": -0.5303916229590998,
+        "validation_missing_rate": 0.0037355366003888734
+      },
+      "extra": {
+        "broker_direction": -1,
+        "published_name": "PV_corr_avg",
+        "source": "东吴证券高子剑、沈芷琦 2020-02-23《技术分析拥抱选股因子》系列（一）",
+        "window": "20 个交易日"
+      }
+    },
+    {
+      "record_id": "TMP-20261005-005",
+      "factor_id": "FL000382",
+      "version": 1,
+      "source_candidate_id": "TMP-20261005-005",
+      "parent_factor_id": null,
+      "name": "pv_corr_std_20",
+      "meaning": "日内价量相关的 20 日样本标准差，除以有效日数减一。当天相关系数的口径与 pv_corr_avg_20 相同。空值超过窗口一半，或有效日少于 2，则整窗为空。不做截面标准化。5 分钟是近似，不是原文的 1 分钟。因子值保持公式原值，券商方向 −1 记在 extra.broker_direction。来源：东吴证券 2020-02-23 的 PV_corr_std。含义：这 20 天里价量关系越不稳定，后面收益越弱。它和均值来自同一串相关系数，是否有增量要单独看。",
+      "formula": "Std(pv_corr_5m, 20)",
+      "source_type": "manual",
+      "expression_hash": "4cdf2e801c0b4272f3092908837b6bccdc967c3ef517940225dacdfe79868ea1",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-05T20:40:00+08:00",
+      "validated_at": "2026-10-05T14:12:07+00:00",
+      "promoted_at": "2026-10-05T14:12:34+00:00",
+      "created_at": "2026-10-05T14:12:07+00:00",
+      "code_commit": "",
+      "value_store_path": "values/daily/FL000382/v1.parquet",
+      "validation_ic": -0.035109467417121704,
+      "validation_icir": -0.8702675798858236,
+      "validation_missing_rate": 0.0037355366003888734,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：T 13:00 买入、T+21 13:00 卖出的价比收益（停牌顺延），正式名 ret_1300_buy_d21_1300",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.035109467417121704,
+        "validation_icir": -0.8702675798858236,
+        "validation_missing_rate": 0.0037355366003888734
+      },
+      "extra": {
+        "broker_direction": -1,
+        "published_name": "PV_corr_std",
+        "source": "东吴证券高子剑、沈芷琦 2020-02-23《技术分析拥抱选股因子》系列（一）",
+        "window": "20 个交易日"
+      }
+    },
+    {
+      "record_id": "TMP-20261006-003",
+      "factor_id": "FL000383",
+      "version": 1,
+      "source_candidate_id": "TMP-20261006-003",
+      "parent_factor_id": null,
+      "name": "absret_lag_amt_corr_1m_5m",
+      "meaning": "近一段时间绝对收益与前一根标准化成交额的日内相关均值，刻画调整日内季节性后的量能领先关系。 窗口 21 个交易日，至少 15 个有效日度值。",
+      "formula": "TsMeanMin(absret_lag_adj_amt_corr_5m, 21, 15)",
+      "source_type": "manual",
+      "expression_hash": "ba96ca6563e2fedfb6d96f7cc30647fe6fbde9317dd1abce7711a2ee3c8c9620",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-06T14:16:02+00:00",
+      "validated_at": "2026-10-07T03:35:40+00:00",
+      "promoted_at": "2026-10-07T03:36:07+00:00",
+      "created_at": "2026-10-07T03:35:40+00:00",
+      "code_commit": "73ffcc438d9d06ab51be9f698c8fa61fae921b2e",
+      "value_store_path": "values/daily/FL000383/v1.parquet",
+      "validation_ic": -0.03831146910044038,
+      "validation_icir": -1.3673883054070681,
+      "validation_missing_rate": 0.012479420446186763,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：执行日 D 13:00 买入，正常 D+21 日 13:00 卖出的价比收益；停牌退出顺延，采用逐股实际退出日。",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.03831146910044038,
+        "validation_icir": -1.3673883054070681,
+        "validation_missing_rate": 0.012479420446186763
+      },
+      "extra": {
+        "approval_scope": "按用户授权创建tmp注册文件、接入必要算子/聚合/验证适配并执行运行检查；不入库、不改变正式因子值或模型训练。",
+        "batch_id": "lowfreq_pv_20261006",
+        "broker_direction": null,
+        "calculation_contract": {
+          "aggregation": {
+            "calendar_window": "固定交易日历位置，不使用最近N个非空观测。",
+            "formula": "Mean(x_d over d=t-20..t with finite x_d), requiring at least 15 finite days",
+            "min_valid_days": 15,
+            "operator": "TsMeanMin",
+            "signature": "TsMeanMin(日度基础量,交易日历窗口长度,最低有效日数)",
+            "window_days": 21
+          },
+          "daily_statistic": {
+            "formula": "L_d=Corr_k(abs(ln(close_{d,k}/close_{d,k-1})),z_{d,k-1})",
+            "history_window_days": 20,
+            "intermediate_output": "absret_lag_adj_amt_corr_5m = L_d",
+            "min_history_observations_per_slot": 15,
+            "min_valid_pairs": 30,
+            "pair_rule": "当前收益和前一 bar 的调整后成交额均有效；不跨午休，48 根完整行情下最多 46 对。",
+            "past_only": "mu、sigma 不包含当前日；60 日版也保留 20 日季节性调整窗口。",
+            "seasonal_adjustment": "mu_{d,k}=Mean(amount_{u,k},u=d-20..d-1); sigma_{d,k}=Std_ddof1(amount_{u,k},u=d-20..d-1); z_{d,k}=(amount_{d,k}-mu_{d,k})/sigma_{d,k}",
+            "zero_std": "同一时刻历史成交额标准差为零，或当日任一相关变量标准差为零，相关值为空。"
+          },
+          "intraday": {
+            "daily_source": "只使用已结束源日的全日记录；日内居中窗口也仅用于完整历史日。",
+            "returns": "u_{d,k}=ln(close_{d,k}/close_{d,k-1})；只形成同一上午或下午时段内相邻且连续的 5 分钟价格比。",
+            "session_boundary": "每个上午/下午首根 bar 的收益为空；不跨午休、隔夜或缺失 bar 计算收益。",
+            "validity": "正价格、有限且非负量额；整日停牌或所需量额全天为零时日度值为空。",
+            "zero_bars": "真实零成交 bar 保留；缺失 bar 不视为零成交。"
+          }
+        },
+        "conventions": {
+          "availability": "daily",
+          "data_cutoff_time": "15:00",
+          "data_lag": "T-1",
+          "denominator_zero": "输出 NaN，不用 eps 产生人工有限值。",
+          "formula_direction": "保留审核公式值；不按验证 IC 翻号。",
+          "history_rule": "窗口按统一交易日历或自然月定位，不因缺失而向前延长窗口。",
+          "missing_values": "缺失数据不填零，停牌不伪造零收益；真实零成交 bar 保留。",
+          "neutralization": "不预先做行业或市值中性化。",
+          "output_date": "执行日 D；只使用源日 t=上一交易日的完整数据，按交易日历后移一日。",
+          "std_ddof": 1
+        },
+        "differentiation": "已有 pv_corr_* 为价格水平与成交量的同期相关；此处增加收益绝对值、量能滞后与时段标准化。",
+        "dirty_working_tree_at_registration": true,
+        "economic_meaning": "高值表示异常放量后紧接着出现较大的价格变化，作为量能与价格冲击先后关系的代理；不预设未来收益方向。",
+        "execution_support": {
+          "missing_daily_derived_fields": [],
+          "missing_integration": [],
+          "missing_operators": [],
+          "note": "已接入算子、全日日内聚合、交易日历与历史加载；已通过专项测试和真实数据短区间运行检查。登记窗口的完整验证仍待执行。",
+          "ready_for_current_validator": true,
+          "runtime_check": {
+            "checked_at": "2026-10-06T15:11:42.532376+00:00",
+            "report_path": "/tmp/quant-lowfreq-final-smoke-20261006-sefrzkue/003/report/validation_report.json",
+            "summary_path": "factor_library/tmp/runtime_check_20261006.json",
+            "window": {
+              "end": "2023-09-28",
+              "start": "2023-09-25"
+            }
+          },
+          "status": "implemented_runtime_verified"
+        },
+        "factor_family": "adjusted_amount_lead",
+        "original_review_number": 2,
+        "project_adaptations": [
+          "一期量能滞后从 1 分钟改为 5 分钟。",
+          "使用 21/60 日外层均值；20 日同一时刻标准化保持不变。",
+          "最低历史观测数和日内配对数为本项目设计。"
+        ],
+        "raw_inputs": [
+          {
+            "fields": [
+              "symbol",
+              "created_at"
+            ],
+            "path": "data/raw_data/1d/fea/sz_daily_{YYYYMMDD}.fea",
+            "use": "主求值输入的交易日历和股票索引；额外 5m 依赖仍需聚合适配。"
+          },
+          {
+            "clock": "09:35–11:30 与 13:05–15:00，48 个固定 5 分钟结束时刻。",
+            "fields": [
+              "symbol",
+              "close",
+              "volume",
+              "amount",
+              "created_at"
+            ],
+            "path": "data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea",
+            "price_basis": "日内价格比使用同日未复权 close；不使用 open。"
+          }
+        ],
+        "required_history": {
+          "trading_days_before_source": 40
+        },
+        "sources": [
+          {
+            "date": "2020-02-27",
+            "title": "方正证券《量价关系的高频乐章》",
+            "type": "report",
+            "url": "https://finance.sina.cn/2020-02-28/detail-iimxyqvz6387888.d.html?vt=4"
+          },
+          {
+            "title": "DolphinDB：绝对收益与调整后滞后成交量相关性",
+            "type": "public_formula",
+            "url": "https://docs.dolphindb.cn/zh/tutorials/hf_to_lf_factor.html"
+          }
+        ],
+        "variant_of_candidate_id": null
+      }
+    },
+    {
+      "record_id": "TMP-20261006-004",
+      "factor_id": "FL000384",
+      "version": 1,
+      "source_candidate_id": "TMP-20261006-004",
+      "parent_factor_id": null,
+      "name": "absret_lag_amt_corr_60d_5m",
+      "meaning": "近一段时间绝对收益与前一根标准化成交额的日内相关均值，刻画调整日内季节性后的量能领先关系。 窗口 60 个交易日，至少 45 个有效日度值。",
+      "formula": "TsMeanMin(absret_lag_adj_amt_corr_5m, 60, 45)",
+      "source_type": "manual",
+      "expression_hash": "43e81ab1122a8122d800a1960818bbc9caf65e2cdf45a18392632b8484951ab5",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-06T14:16:02+00:00",
+      "validated_at": "2026-10-07T03:37:22+00:00",
+      "promoted_at": "2026-10-07T03:37:48+00:00",
+      "created_at": "2026-10-07T03:37:22+00:00",
+      "code_commit": "73ffcc438d9d06ab51be9f698c8fa61fae921b2e",
+      "value_store_path": "values/daily/FL000384/v1.parquet",
+      "validation_ic": -0.04727412406253543,
+      "validation_icir": -1.434021599430126,
+      "validation_missing_rate": 0.022871242559094406,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：执行日 D 13:00 买入，正常 D+21 日 13:00 卖出的价比收益；停牌退出顺延，采用逐股实际退出日。",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.04727412406253543,
+        "validation_icir": -1.434021599430126,
+        "validation_missing_rate": 0.022871242559094406
+      },
+      "extra": {
+        "approval_scope": "按用户授权创建tmp注册文件、接入必要算子/聚合/验证适配并执行运行检查；不入库、不改变正式因子值或模型训练。",
+        "batch_id": "lowfreq_pv_20261006",
+        "broker_direction": null,
+        "calculation_contract": {
+          "aggregation": {
+            "calendar_window": "固定交易日历位置，不使用最近N个非空观测。",
+            "formula": "Mean(x_d over d=t-59..t with finite x_d), requiring at least 45 finite days",
+            "min_valid_days": 45,
+            "operator": "TsMeanMin",
+            "signature": "TsMeanMin(日度基础量,交易日历窗口长度,最低有效日数)",
+            "window_days": 60
+          },
+          "daily_statistic": {
+            "formula": "L_d=Corr_k(abs(ln(close_{d,k}/close_{d,k-1})),z_{d,k-1})",
+            "history_window_days": 20,
+            "intermediate_output": "absret_lag_adj_amt_corr_5m = L_d",
+            "min_history_observations_per_slot": 15,
+            "min_valid_pairs": 30,
+            "pair_rule": "当前收益和前一 bar 的调整后成交额均有效；不跨午休，48 根完整行情下最多 46 对。",
+            "past_only": "mu、sigma 不包含当前日；60 日版也保留 20 日季节性调整窗口。",
+            "seasonal_adjustment": "mu_{d,k}=Mean(amount_{u,k},u=d-20..d-1); sigma_{d,k}=Std_ddof1(amount_{u,k},u=d-20..d-1); z_{d,k}=(amount_{d,k}-mu_{d,k})/sigma_{d,k}",
+            "zero_std": "同一时刻历史成交额标准差为零，或当日任一相关变量标准差为零，相关值为空。"
+          },
+          "intraday": {
+            "daily_source": "只使用已结束源日的全日记录；日内居中窗口也仅用于完整历史日。",
+            "returns": "u_{d,k}=ln(close_{d,k}/close_{d,k-1})；只形成同一上午或下午时段内相邻且连续的 5 分钟价格比。",
+            "session_boundary": "每个上午/下午首根 bar 的收益为空；不跨午休、隔夜或缺失 bar 计算收益。",
+            "validity": "正价格、有限且非负量额；整日停牌或所需量额全天为零时日度值为空。",
+            "zero_bars": "真实零成交 bar 保留；缺失 bar 不视为零成交。"
+          }
+        },
+        "conventions": {
+          "availability": "daily",
+          "data_cutoff_time": "15:00",
+          "data_lag": "T-1",
+          "denominator_zero": "输出 NaN，不用 eps 产生人工有限值。",
+          "formula_direction": "保留审核公式值；不按验证 IC 翻号。",
+          "history_rule": "窗口按统一交易日历或自然月定位，不因缺失而向前延长窗口。",
+          "missing_values": "缺失数据不填零，停牌不伪造零收益；真实零成交 bar 保留。",
+          "neutralization": "不预先做行业或市值中性化。",
+          "output_date": "执行日 D；只使用源日 t=上一交易日的完整数据，按交易日历后移一日。",
+          "std_ddof": 1
+        },
+        "differentiation": "已有 pv_corr_* 为价格水平与成交量的同期相关；此处增加收益绝对值、量能滞后与时段标准化。",
+        "dirty_working_tree_at_registration": true,
+        "economic_meaning": "高值表示异常放量后紧接着出现较大的价格变化，作为量能与价格冲击先后关系的代理；不预设未来收益方向。",
+        "execution_support": {
+          "missing_daily_derived_fields": [],
+          "missing_integration": [],
+          "missing_operators": [],
+          "note": "已接入算子、全日日内聚合、交易日历与历史加载；已通过专项测试和真实数据短区间运行检查。登记窗口的完整验证仍待执行。",
+          "ready_for_current_validator": true,
+          "runtime_check": {
+            "checked_at": "2026-10-06T15:11:42.532376+00:00",
+            "report_path": "/tmp/quant-lowfreq-final-smoke-20261006-sefrzkue/004/report/validation_report.json",
+            "summary_path": "factor_library/tmp/runtime_check_20261006.json",
+            "window": {
+              "end": "2023-09-28",
+              "start": "2023-09-25"
+            }
+          },
+          "status": "implemented_runtime_verified"
+        },
+        "factor_family": "adjusted_amount_lead",
+        "original_review_number": 2,
+        "project_adaptations": [
+          "一期量能滞后从 1 分钟改为 5 分钟。",
+          "使用 21/60 日外层均值；20 日同一时刻标准化保持不变。",
+          "最低历史观测数和日内配对数为本项目设计。"
+        ],
+        "raw_inputs": [
+          {
+            "fields": [
+              "symbol",
+              "created_at"
+            ],
+            "path": "data/raw_data/1d/fea/sz_daily_{YYYYMMDD}.fea",
+            "use": "主求值输入的交易日历和股票索引；额外 5m 依赖仍需聚合适配。"
+          },
+          {
+            "clock": "09:35–11:30 与 13:05–15:00，48 个固定 5 分钟结束时刻。",
+            "fields": [
+              "symbol",
+              "close",
+              "volume",
+              "amount",
+              "created_at"
+            ],
+            "path": "data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea",
+            "price_basis": "日内价格比使用同日未复权 close；不使用 open。"
+          }
+        ],
+        "required_history": {
+          "trading_days_before_source": 79
+        },
+        "sources": [
+          {
+            "date": "2020-02-27",
+            "title": "方正证券《量价关系的高频乐章》",
+            "type": "report",
+            "url": "https://finance.sina.cn/2020-02-28/detail-iimxyqvz6387888.d.html?vt=4"
+          },
+          {
+            "title": "DolphinDB：绝对收益与调整后滞后成交量相关性",
+            "type": "public_formula",
+            "url": "https://docs.dolphindb.cn/zh/tutorials/hf_to_lf_factor.html"
+          }
+        ],
+        "variant_of_candidate_id": "TMP-20261006-003"
+      }
+    },
+    {
+      "record_id": "TMP-20261006-007",
+      "factor_id": "FL000385",
+      "version": 1,
+      "source_candidate_id": "TMP-20261006-007",
+      "parent_factor_id": null,
+      "name": "coskew_60d",
+      "meaning": "滚动市场模型残差与市场收益平方的标准化联合三阶矩，刻画系统性协偏度。 窗口 60 个交易日，至少 45 个有效观测。",
+      "formula": "Coskew(ret_1d, Ref(f_mkt_cap, 1), 60, 45)",
+      "source_type": "manual",
+      "expression_hash": "fec1df1f0a0c5c994912c3c7b673fd64945b489e963f10938f20fb86e986545f",
+      "raw_data": "1d",
+      "field_batch": "financial/daily_v1",
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-06T14:16:02+00:00",
+      "validated_at": "2026-10-07T03:39:11+00:00",
+      "promoted_at": "2026-10-07T03:39:38+00:00",
+      "created_at": "2026-10-07T03:39:11+00:00",
+      "code_commit": "73ffcc438d9d06ab51be9f698c8fa61fae921b2e",
+      "value_store_path": "values/daily/FL000385/v1.parquet",
+      "validation_ic": -0.01053682907550784,
+      "validation_icir": -0.25664161317939604,
+      "validation_missing_rate": 0.014257997563506746,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：执行日 D 13:00 买入，正常 D+21 日 13:00 卖出的价比收益；停牌退出顺延，采用逐股实际退出日。",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.01053682907550784,
+        "validation_icir": -0.25664161317939604,
+        "validation_missing_rate": 0.014257997563506746
+      },
+      "extra": {
+        "approval_scope": "按用户授权创建tmp注册文件、接入必要算子/聚合/验证适配并执行运行检查；不入库、不改变正式因子值或模型训练。",
+        "batch_id": "lowfreq_pv_20261006",
+        "broker_direction": null,
+        "calculation_contract": {
+          "centered_market": "m_d=MKT_d-Mean(MKT_d)，均值仅用同一只股票回归实际使用的有效观测。",
+          "final_formula": "Mean(epsilon*m^2)/(sqrt(Mean(epsilon^2))*Mean(m^2))",
+          "invalid_result": "观测不足、回归设计矩阵不满秩、残差二阶矩或市场二阶矩为零、结果非有限，均为空。",
+          "longer_window_rule": "60 日版直接在 60 日窗口重拟合市场模型、重算市场均值和联合矩，不对 21 日协偏度取 60 日均值。",
+          "market": {
+            "limitation": "深市代理不是标准全 A 股市场或标准 Fama-French 因子，不改变已登记 ivol_1m 的计算口径。",
+            "market_cap_formula": "MV = 未复权 close * 当时已知有效 TOT_SHARE * 10000；实现可读取现有 financial/daily_v1 的 f_mkt_cap。",
+            "market_eligibility": "期间开始前市值有限且为正、期间收益有效；权重仅在这些有效样本上归一化。",
+            "market_formula": "MKT_p = sum(MV_{j,p^-} * R_{j,p}) / sum(MV_{j,p^-})",
+            "market_model": "普通收益与截距项，不引入无风险收益序列；这是深市市场代理版本。",
+            "universe": "深市 A 股；使用各历史期间当时的股票集合，保留历史退市股票。",
+            "weight_timing": "日收益用前一交易日总市值；月收益用上月最后交易日总市值，期间内不改变权重。"
+          },
+          "min_valid_observations": 45,
+          "moment_convention": "分子、分母的 Mean 均为同一样本上的算术均值，二阶矩不是样本标准差。",
+          "operator_signature": "Coskew(个股日收益,前一交易日市值,回归窗口交易日数,最低有效观测数)",
+          "regression": "对窗口内成对有效观测拟合 ret_{i,d}=alpha_i+beta_i*MKT_d+epsilon_{i,d}，含截距的 OLS。",
+          "window_days": 60
+        },
+        "conventions": {
+          "availability": "daily",
+          "data_cutoff_time": "15:00",
+          "data_lag": "T-1",
+          "denominator_zero": "输出 NaN，不用 eps 产生人工有限值。",
+          "formula_direction": "保留审核公式值；不按验证 IC 翻号。",
+          "history_rule": "窗口按统一交易日历或自然月定位，不因缺失而向前延长窗口。",
+          "missing_values": "缺失数据不填零，停牌不伪造零收益；真实零成交 bar 保留。",
+          "neutralization": "不预先做行业或市值中性化。",
+          "output_date": "执行日 D；只使用源日 t=上一交易日的完整数据，按交易日历后移一日。",
+          "std_ddof": 1
+        },
+        "differentiation": "区别于 ivol_1m 的残差二阶波动及普通个股偏度。",
+        "dirty_working_tree_at_registration": true,
+        "economic_meaning": "刻画市场收益显著偏离均值时，个股残差更偏向正向还是负向的联合变化；A 股收益预测方向待验证。",
+        "execution_support": {
+          "missing_daily_derived_fields": [],
+          "missing_integration": [],
+          "missing_operators": [],
+          "note": "已接入算子、全日日内聚合、交易日历与历史加载；已通过专项测试和真实数据短区间运行检查。登记窗口的完整验证仍待执行。",
+          "ready_for_current_validator": true,
+          "runtime_check": {
+            "checked_at": "2026-10-06T15:11:42.532376+00:00",
+            "report_path": "/tmp/quant-lowfreq-final-smoke-20261006-sefrzkue/007/report/validation_report.json",
+            "summary_path": "factor_library/tmp/runtime_check_20261006.json",
+            "window": {
+              "end": "2023-09-28",
+              "start": "2023-09-25"
+            }
+          },
+          "status": "implemented_runtime_verified"
+        },
+        "factor_family": "coskewness",
+        "original_review_number": 4,
+        "project_adaptations": [
+          "自然月改为滚动 21/60 交易日。",
+          "普通收益、深市期初市值加权市场代理。",
+          "60 日最低有效观测数 45 为本项目设计。"
+        ],
+        "raw_inputs": [
+          {
+            "fields": [
+              "symbol",
+              "close",
+              "volume"
+            ],
+            "path": "data/raw_data/1d/fea/sz_daily_{YYYYMMDD}.fea",
+            "price_basis": "原始 close 未复权；收益和跨日价格使用 close * adj_factor_bwd_acc。"
+          },
+          {
+            "fields": [
+              "adj_factor_bwd_acc"
+            ],
+            "path": "data/raw_data/adj_factor/fea/sz_daily_{YYYYMMDD}.fea",
+            "use": "跨日收盘价后复权。"
+          },
+          {
+            "fields": [
+              "TOT_SHARE"
+            ],
+            "path": "data/raw_data/financial/fea/equity_structure/{code}.parquet",
+            "unit": "万股",
+            "use": "按当时已知且生效的股本生成市值，不使用后续股本事件回改历史。"
+          }
+        ],
+        "required_history": {
+          "trading_days_before_source": 60
+        },
+        "sources": [
+          {
+            "title": "PyAnomaly：crspd_icapm_21d",
+            "type": "open_source",
+            "url": "https://github.com/chulwoohan/pyanomaly/blob/master/pyanomaly/characteristics.py#L2655"
+          }
+        ],
+        "variant_of_candidate_id": "TMP-20261006-006"
+      }
+    },
+    {
+      "record_id": "TMP-20261006-010",
+      "factor_id": "FL000386",
+      "version": 1,
+      "source_candidate_id": "TMP-20261006-010",
+      "parent_factor_id": null,
+      "name": "ambiguity_amt_ratio_1m_5m",
+      "meaning": "模糊性高于日内自身均值时的成交额，与同一可计算时段平均成交额之比的滚动均值。 窗口 21 个交易日，至少 15 个有效日度值。",
+      "formula": "TsMeanMin(ambiguity_amt_ratio_5m, 21, 15)",
+      "source_type": "manual",
+      "expression_hash": "77e8418576ab220516f8286770ba541ee7d462575dde3af2c4849cffee6641b8",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-06T14:16:02+00:00",
+      "validated_at": "2026-10-07T03:43:09+00:00",
+      "promoted_at": "2026-10-07T03:43:36+00:00",
+      "created_at": "2026-10-07T03:43:09+00:00",
+      "code_commit": "73ffcc438d9d06ab51be9f698c8fa61fae921b2e",
+      "value_store_path": "values/daily/FL000386/v1.parquet",
+      "validation_ic": -0.034803384557689554,
+      "validation_icir": -1.1182488191614597,
+      "validation_missing_rate": 0.007052399295284725,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：执行日 D 13:00 买入，正常 D+21 日 13:00 卖出的价比收益；停牌退出顺延，采用逐股实际退出日。",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.034803384557689554,
+        "validation_icir": -1.1182488191614597,
+        "validation_missing_rate": 0.007052399295284725
+      },
+      "extra": {
+        "approval_scope": "按用户授权创建tmp注册文件、接入必要算子/聚合/验证适配并执行运行检查；不入库、不改变正式因子值或模型训练。",
+        "batch_id": "lowfreq_pv_20261006",
+        "broker_direction": null,
+        "calculation_contract": {
+          "aggregation": {
+            "calendar_window": "固定交易日历位置，不使用最近N个非空观测。",
+            "formula": "Mean(x_d over d=t-20..t with finite x_d), requiring at least 15 finite days",
+            "min_valid_days": 15,
+            "operator": "TsMeanMin",
+            "signature": "TsMeanMin(日度基础量,交易日历窗口长度,最低有效日数)",
+            "window_days": 21
+          },
+          "daily_statistic": {
+            "ambiguity_bars": 5,
+            "ambiguity_formula": "a_{d,k}=Std_ddof1(s_{d,k-4},...,s_{d,k})，5 个波动率须全部有效。",
+            "ambiguity_set": "E={k in I: a_{d,k}>Mean_{j in I}(a_{d,j})}",
+            "formula": "B_d=Mean_{k in E}(amount_{d,k})/Mean_{k in I}(amount_{d,k})",
+            "intermediate_output": "ambiguity_amt_ratio_5m = B_d",
+            "invalid_result": "I 或 E 为空、平均成交额为零、结果非有限，则为空。",
+            "return_formula": "u_{d,k}=ln(close_{d,k}/close_{d,k-1})，仅使用同一时段内相邻连续 bar。",
+            "time_scale": "两个 5 点窗口各为 25 分钟；嵌套依赖最多 9 个5分钟收益、45分钟。",
+            "valid_set": "I 为 a 完整可计算且 amount 有效的时刻；嵌套窗口不跨午休或缺失 bar。",
+            "volatility_bars": 5,
+            "volatility_formula": "s_{d,k}=Std_ddof1(u_{d,k-4},...,u_{d,k})，5 个收益须全部有效。"
+          },
+          "intraday": {
+            "daily_source": "只使用已结束源日的全日记录；日内居中窗口也仅用于完整历史日。",
+            "returns": "u_{d,k}=ln(close_{d,k}/close_{d,k-1})；只形成同一上午或下午时段内相邻且连续的 5 分钟价格比。",
+            "session_boundary": "每个上午/下午首根 bar 的收益为空；不跨午休、隔夜或缺失 bar 计算收益。",
+            "validity": "正价格、有限且非负量额；整日停牌或所需量额全天为零时日度值为空。",
+            "zero_bars": "真实零成交 bar 保留；缺失 bar 不视为零成交。"
+          }
+        },
+        "conventions": {
+          "availability": "daily",
+          "data_cutoff_time": "15:00",
+          "data_lag": "T-1",
+          "denominator_zero": "输出 NaN，不用 eps 产生人工有限值。",
+          "formula_direction": "保留审核公式值；不按验证 IC 翻号。",
+          "history_rule": "窗口按统一交易日历或自然月定位，不因缺失而向前延长窗口。",
+          "missing_values": "缺失数据不填零，停牌不伪造零收益；真实零成交 bar 保留。",
+          "neutralization": "不预先做行业或市值中性化。",
+          "output_date": "执行日 D；只使用源日 t=上一交易日的完整数据，按交易日历后移一日。",
+          "std_ddof": 1
+        },
+        "differentiation": "区别于整体波动率、换手波动和 UTD，条件是波动率自身的不稳定性。",
+        "dirty_working_tree_at_registration": true,
+        "economic_meaning": "将较高波动率不确定性下的成交放大作为模糊性厌恶和集中交易的代理；该成交额统计不识别实际买卖方向。",
+        "execution_support": {
+          "missing_daily_derived_fields": [],
+          "missing_integration": [],
+          "missing_operators": [],
+          "note": "已接入算子、全日日内聚合、交易日历与历史加载；已通过专项测试和真实数据短区间运行检查。登记窗口的完整验证仍待执行。",
+          "ready_for_current_validator": true,
+          "runtime_check": {
+            "checked_at": "2026-10-06T15:11:42.532376+00:00",
+            "report_path": "/tmp/quant-lowfreq-final-smoke-20261006-sefrzkue/010/report/validation_report.json",
+            "summary_path": "factor_library/tmp/runtime_check_20261006.json",
+            "window": {
+              "end": "2023-09-28",
+              "start": "2023-09-25"
+            }
+          },
+          "status": "implemented_runtime_verified"
+        },
+        "factor_family": "ambiguity_amount",
+        "original_review_number": 6,
+        "project_adaptations": [
+          "原分钟数据改为 5 分钟，保留两个 5 点窗口结构，时间尺度变为较慢版本。",
+          "分母仅使用模糊性可计算的 I 时段，避免启动缺失造成时间段比较偏差。",
+          "使用 21/60 日均值及本批最低有效日规则。",
+          "这是模糊金额比组件，不是完整云开雾散因子。"
+        ],
+        "raw_inputs": [
+          {
+            "fields": [
+              "symbol",
+              "created_at"
+            ],
+            "path": "data/raw_data/1d/fea/sz_daily_{YYYYMMDD}.fea",
+            "use": "主求值输入的交易日历和股票索引；额外 5m 依赖仍需聚合适配。"
+          },
+          {
+            "clock": "09:35–11:30 与 13:05–15:00，48 个固定 5 分钟结束时刻。",
+            "fields": [
+              "symbol",
+              "close",
+              "volume",
+              "amount",
+              "created_at"
+            ],
+            "path": "data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea",
+            "price_basis": "日内价格比使用同日未复权 close；不使用 open。"
+          }
+        ],
+        "required_history": {
+          "trading_days_before_source": 20
+        },
+        "sources": [
+          {
+            "date": "2022-08-04",
+            "title": "方正证券《波动率的波动率与投资者模糊性厌恶》",
+            "type": "report",
+            "url": "https://www.sdyanbao.com/detail/269536"
+          },
+          {
+            "title": "DolphinDB：日模糊金额比",
+            "type": "public_formula",
+            "url": "https://docs.dolphindb.cn/zh/tutorials/hf_to_lf_factor.html"
+          }
+        ],
+        "variant_of_candidate_id": null
+      }
+    },
+    {
+      "record_id": "TMP-20261006-011",
+      "factor_id": "FL000387",
+      "version": 1,
+      "source_candidate_id": "TMP-20261006-011",
+      "parent_factor_id": null,
+      "name": "ambiguity_amt_ratio_60d_5m",
+      "meaning": "模糊性高于日内自身均值时的成交额，与同一可计算时段平均成交额之比的滚动均值。 窗口 60 个交易日，至少 45 个有效日度值。",
+      "formula": "TsMeanMin(ambiguity_amt_ratio_5m, 60, 45)",
+      "source_type": "manual",
+      "expression_hash": "ca6127cd5cec279844f7d351aab96697d96f4b12ddb97152ff8c471306545a82",
+      "raw_data": "1d",
+      "field_batch": null,
+      "availability": "daily",
+      "data_lag": "T-1",
+      "data_cutoff_time": "15:00",
+      "generated_at": "2026-10-06T14:16:02+00:00",
+      "validated_at": "2026-10-07T03:44:40+00:00",
+      "promoted_at": "2026-10-07T03:45:07+00:00",
+      "created_at": "2026-10-07T03:44:40+00:00",
+      "code_commit": "73ffcc438d9d06ab51be9f698c8fa61fae921b2e",
+      "value_store_path": "values/daily/FL000387/v1.parquet",
+      "validation_ic": -0.02964797815433703,
+      "validation_icir": -0.836049832277758,
+      "validation_missing_rate": 0.014834592328089242,
+      "status": "active",
+      "label_definition": {
+        "description": "label_3：执行日 D 13:00 买入，正常 D+21 日 13:00 卖出的价比收益；停牌退出顺延，采用逐股实际退出日。",
+        "name": "label_3",
+        "path": "label/label_3.fea"
+      },
+      "metrics": {
+        "validation_ic": -0.02964797815433703,
+        "validation_icir": -0.836049832277758,
+        "validation_missing_rate": 0.014834592328089242
+      },
+      "extra": {
+        "approval_scope": "按用户授权创建tmp注册文件、接入必要算子/聚合/验证适配并执行运行检查；不入库、不改变正式因子值或模型训练。",
+        "batch_id": "lowfreq_pv_20261006",
+        "broker_direction": null,
+        "calculation_contract": {
+          "aggregation": {
+            "calendar_window": "固定交易日历位置，不使用最近N个非空观测。",
+            "formula": "Mean(x_d over d=t-59..t with finite x_d), requiring at least 45 finite days",
+            "min_valid_days": 45,
+            "operator": "TsMeanMin",
+            "signature": "TsMeanMin(日度基础量,交易日历窗口长度,最低有效日数)",
+            "window_days": 60
+          },
+          "daily_statistic": {
+            "ambiguity_bars": 5,
+            "ambiguity_formula": "a_{d,k}=Std_ddof1(s_{d,k-4},...,s_{d,k})，5 个波动率须全部有效。",
+            "ambiguity_set": "E={k in I: a_{d,k}>Mean_{j in I}(a_{d,j})}",
+            "formula": "B_d=Mean_{k in E}(amount_{d,k})/Mean_{k in I}(amount_{d,k})",
+            "intermediate_output": "ambiguity_amt_ratio_5m = B_d",
+            "invalid_result": "I 或 E 为空、平均成交额为零、结果非有限，则为空。",
+            "return_formula": "u_{d,k}=ln(close_{d,k}/close_{d,k-1})，仅使用同一时段内相邻连续 bar。",
+            "time_scale": "两个 5 点窗口各为 25 分钟；嵌套依赖最多 9 个5分钟收益、45分钟。",
+            "valid_set": "I 为 a 完整可计算且 amount 有效的时刻；嵌套窗口不跨午休或缺失 bar。",
+            "volatility_bars": 5,
+            "volatility_formula": "s_{d,k}=Std_ddof1(u_{d,k-4},...,u_{d,k})，5 个收益须全部有效。"
+          },
+          "intraday": {
+            "daily_source": "只使用已结束源日的全日记录；日内居中窗口也仅用于完整历史日。",
+            "returns": "u_{d,k}=ln(close_{d,k}/close_{d,k-1})；只形成同一上午或下午时段内相邻且连续的 5 分钟价格比。",
+            "session_boundary": "每个上午/下午首根 bar 的收益为空；不跨午休、隔夜或缺失 bar 计算收益。",
+            "validity": "正价格、有限且非负量额；整日停牌或所需量额全天为零时日度值为空。",
+            "zero_bars": "真实零成交 bar 保留；缺失 bar 不视为零成交。"
+          }
+        },
+        "conventions": {
+          "availability": "daily",
+          "data_cutoff_time": "15:00",
+          "data_lag": "T-1",
+          "denominator_zero": "输出 NaN，不用 eps 产生人工有限值。",
+          "formula_direction": "保留审核公式值；不按验证 IC 翻号。",
+          "history_rule": "窗口按统一交易日历或自然月定位，不因缺失而向前延长窗口。",
+          "missing_values": "缺失数据不填零，停牌不伪造零收益；真实零成交 bar 保留。",
+          "neutralization": "不预先做行业或市值中性化。",
+          "output_date": "执行日 D；只使用源日 t=上一交易日的完整数据，按交易日历后移一日。",
+          "std_ddof": 1
+        },
+        "differentiation": "区别于整体波动率、换手波动和 UTD，条件是波动率自身的不稳定性。",
+        "dirty_working_tree_at_registration": true,
+        "economic_meaning": "将较高波动率不确定性下的成交放大作为模糊性厌恶和集中交易的代理；该成交额统计不识别实际买卖方向。",
+        "execution_support": {
+          "missing_daily_derived_fields": [],
+          "missing_integration": [],
+          "missing_operators": [],
+          "note": "已接入算子、全日日内聚合、交易日历与历史加载；已通过专项测试和真实数据短区间运行检查。登记窗口的完整验证仍待执行。",
+          "ready_for_current_validator": true,
+          "runtime_check": {
+            "checked_at": "2026-10-06T15:11:42.532376+00:00",
+            "report_path": "/tmp/quant-lowfreq-final-smoke-20261006-sefrzkue/011/report/validation_report.json",
+            "summary_path": "factor_library/tmp/runtime_check_20261006.json",
+            "window": {
+              "end": "2023-09-28",
+              "start": "2023-09-25"
+            }
+          },
+          "status": "implemented_runtime_verified"
+        },
+        "factor_family": "ambiguity_amount",
+        "original_review_number": 6,
+        "project_adaptations": [
+          "原分钟数据改为 5 分钟，保留两个 5 点窗口结构，时间尺度变为较慢版本。",
+          "分母仅使用模糊性可计算的 I 时段，避免启动缺失造成时间段比较偏差。",
+          "使用 21/60 日均值及本批最低有效日规则。",
+          "这是模糊金额比组件，不是完整云开雾散因子。"
+        ],
+        "raw_inputs": [
+          {
+            "fields": [
+              "symbol",
+              "created_at"
+            ],
+            "path": "data/raw_data/1d/fea/sz_daily_{YYYYMMDD}.fea",
+            "use": "主求值输入的交易日历和股票索引；额外 5m 依赖仍需聚合适配。"
+          },
+          {
+            "clock": "09:35–11:30 与 13:05–15:00，48 个固定 5 分钟结束时刻。",
+            "fields": [
+              "symbol",
+              "close",
+              "volume",
+              "amount",
+              "created_at"
+            ],
+            "path": "data/raw_data/5m/fea/sz_daily_{YYYYMMDD}.fea",
+            "price_basis": "日内价格比使用同日未复权 close；不使用 open。"
+          }
+        ],
+        "required_history": {
+          "trading_days_before_source": 59
+        },
+        "sources": [
+          {
+            "date": "2022-08-04",
+            "title": "方正证券《波动率的波动率与投资者模糊性厌恶》",
+            "type": "report",
+            "url": "https://www.sdyanbao.com/detail/269536"
+          },
+          {
+            "title": "DolphinDB：日模糊金额比",
+            "type": "public_formula",
+            "url": "https://docs.dolphindb.cn/zh/tutorials/hf_to_lf_factor.html"
+          }
+        ],
+        "variant_of_candidate_id": "TMP-20261006-010"
       }
     }
   ]

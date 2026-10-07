@@ -14,7 +14,7 @@
           → ResBlock(256→128) → ResBlock(128→64)
           → Dropout(0.2) → Linear → 1
   xgb     截面 F* → XGBRegressor(MSE)；标签 MAD+zscore 连续 y（与 MLP 训练 y 相同）；
-          早停与 MLP 相同（valid_criterion：IC+Top）。GPU 请单卡 --no-parallel
+          早停与 MLP 相同：label_3 用 Rank IC，其他标签用 IC+Top。GPU 请单卡 --no-parallel
 
 测试区间: 2024–2025 共 8 个季度（滚动 4 折验证集成）
 
@@ -88,6 +88,12 @@ def parse_args() -> argparse.Namespace:
         help="single-GPU fallback (disables parallel); also used for infer",
     )
     p.add_argument("--no-parallel", action="store_true", help="disable multi-GPU fold parallel")
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="training seed for XGB and NN init/shuffle/dropout (default: 42)",
+    )
     p.add_argument("--smoke", action="store_true", help="1 season + few epochs")
     p.add_argument("--rebuild-cache", action="store_true", help="rebuild normalized day cache")
     return p.parse_args()
@@ -105,6 +111,7 @@ def main() -> None:
         mlp_hidden=args.mlp_hidden,
         smoke=args.smoke,
         no_parallel=args.no_parallel,
+        seed=args.seed,
     )
     if args.rebuild_cache:
         import shutil

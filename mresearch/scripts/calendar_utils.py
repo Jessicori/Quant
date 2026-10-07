@@ -33,6 +33,58 @@ def get_season_dates(season_str: str, date_list: Sequence[str]) -> List[str]:
     return out
 
 
+def get_shifted_season_dates(
+    season_str: str, date_list: Sequence[str], month_shift: int = -1,
+) -> List[str]:
+    """Select original execution dates in a shifted three-month history window."""
+    year, quarter = season_str.split("Q")
+    quarter = int(quarter)
+    if quarter not in (1, 2, 3, 4):
+        raise ValueError(f"invalid quarter {season_str}")
+    start_month = int(year) * 12 + 3 * (quarter - 1) + month_shift
+    end_month = start_month + 3
+    start = f"{start_month // 12:04d}{start_month % 12 + 1:02d}01"
+    end = f"{end_month // 12:04d}{end_month % 12 + 1:02d}01"
+    dates = [d for d in date_list if start <= d < end]
+    if not dates:
+        raise ValueError(f"no trade days for shifted season {season_str}: {start}~{end}")
+    return dates
+
+
+def get_shifted_train_dates(
+    test_season: str, season_list: Sequence[str], date_list: Sequence[str],
+    lookback: int = 8, month_shift: int = -1,
+) -> List[str]:
+    """Shift every historical quarter, including its earliest added month."""
+    idx = list(season_list).index(test_season)
+    if idx < lookback:
+        raise ValueError(f"{test_season} needs {lookback} prior seasons in season_list")
+    dates = []
+    for season in season_list[idx - lookback:idx]:
+        dates.extend(get_shifted_season_dates(season, date_list, month_shift))
+    return sorted(set(dates))
+
+
+def filter_normal_label_dates(
+    dates: Sequence[str], date_list: Sequence[str], test_start: str, horizon: int,
+) -> tuple[List[str], dict[str, str | None]]:
+    """Remove whole days by scheduled exit, deliberately ignoring stock extensions."""
+    if horizon < 1:
+        raise ValueError("label horizon must be positive")
+    positions = {day: i for i, day in enumerate(date_list)}
+    kept, removed = [], {}
+    for day in dates:
+        if day not in positions:
+            raise ValueError(f"label date absent from calendar: {day}")
+        exit_i = positions[day] + horizon
+        exit_day = date_list[exit_i] if exit_i < len(date_list) else None
+        if exit_day is not None and exit_day < test_start:
+            kept.append(day)
+        else:
+            removed[day] = exit_day
+    return kept, removed
+
+
 def get_train_dates(
     test_season: str,
     season_list: Sequence[str],

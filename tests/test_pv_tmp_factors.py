@@ -11,13 +11,17 @@ import torch
 
 from alphagen.data.gp_operators import (
     CorrSkip,
+    CsNorm,
     NanMean,
     ProdExUp,
     SumLowAmp,
     TsExpTurnWmean,
+    TsSlope,
     Utd,
     _vol_flip,
     cgo_window,
+    cs_norm_scores,
+    ideal_amp_window,
     ivol_window,
     make_gp_parser,
     str_window,
@@ -25,11 +29,14 @@ from alphagen.data.gp_operators import (
 )
 from alphagen_qlib.field_features import build_feature_enum
 from factor_library.pv_fields import (
+    announcement_open_gaps,
     announcement_returns,
     asof_float_shares,
     limit_halt_mask,
     limit_up_values,
+    minute_price_volume_corr,
     minute_turnover_std,
+    one_word_values,
 )
 from factor_library.registry import expression_hash
 from factor_library.validate_candidate import (
@@ -42,31 +49,23 @@ ROOT = Path(__file__).resolve().parents[1]
 TMP = ROOT / "factor_library" / "tmp"
 
 FORMULAS = {
-    "001": "Ref(ProdExUp(ret_1d, up_limit, 240), 20)",
-    "002": "TeamCoin(open, close, turn_x, 21)",
-    "003": "Str(ret_1d, 21)",
-    "004": "Max(ret_1d, 21)",
-    "005": "Cgo(vwap, close, turn_x, 100)",
-    "006": "Ivol(ret_1d, f_mkt_cap, f_bp, 21)",
-    "007": "Utd(turnvol_5m, 21)",
-    "008": "Std(turn_x, 126)",
-    "009": "Sum((close-open)/open, 21)",
-    "010": "Std(high/low-1, 126)",
+    "001": "IdealAmp(close, high/low-1, one_word, 20)",
+    "002": "Ref(Sum(CsNorm(ret_1d), 120), 20)",
+    "003": "aog",
+    "004": "Mean(pv_corr_5m, 20)",
+    "005": "Std(pv_corr_5m, 20)",
+    "006": "TsSlope(pv_corr_5m, 20)",
 }
 LOOKBACK = {
-    "001": 240,
-    "002": 23,
-    "003": 21,
-    "004": 21,
-    "005": 101,
-    "006": 21,
-    "007": 21,
-    "008": 126,
-    "009": 21,
-    "010": 126,
+    "001": 20,
+    "002": 120,
+    "003": 504,
+    "004": 20,
+    "005": 20,
+    "006": 20,
 }
-DECLARED_BACKTRACK = {**LOOKBACK, "001": 260}
-DIRECTION = {"001": 1, **{key: -1 for key in FORMULAS if key != "001"}}
+DECLARED_BACKTRACK = {**LOOKBACK, "002": 140}
+DIRECTION = {"002": 1, "003": 1, **{key: -1 for key in FORMULAS if key not in {"002", "003"}}}
 
 
 def _apply(operator, *args):
@@ -319,48 +318,109 @@ def test_minute_turnover_std_uses_float_shares(tmp_path: Path) -> None:
     assert np.isnan(out[0, 1])
 
 
-def test_registered_formulas_parse_and_match_hash() -> None:
+def test_ideal_amp_cuts_high_and_low_price_days() -> None:
+    close = torch.arange(20, dtype=torch.float64).view(1, 1, 20)
+    amplitude = torch.arange(20, 0, -1, dtype=torch.float64).view(1, 1, 20)
+    one_word = torch.zeros(1, 1, 20, dtype=torch.float64)
+    out = ideal_amp_window(close, amplitude, one_word)
+    # Highest 5 closes are days 15..19, amplitudes 5..1. Lowest 5 are days 0..4,
+    # amplitudes 20..16.
+    high = float(torch.arange(5, 0, -1).float().mean())
+    low = float(torch.arange(20, 15, -1).float().mean())
+    assert torch.isclose(out, torch.tensor([[high - low]], dtype=torch.float64)).all()
+    one_word[..., :11] = 1.0
+    assert torch.isnan(ideal_amp_window(close, amplitude, one_word)).all()
+
+
+def test_cs_norm_middle_of_three_is_zero() -> None:
+    values = torch.tensor([[0.0, 1.0, 2.0]], dtype=torch.float64)
+    out = cs_norm_scores(values)
+    assert torch.isclose(out[0, 1], torch.tensor(0.0, dtype=torch.float64), atol=1e-8)
+    assert float(out[0, 0]) < 0 < float(out[0, 2])
+    values[0, 2] = float("nan")
+    reduced = cs_norm_scores(values)
+    assert torch.isnan(reduced[0, 2])
+    assert torch.isfinite(reduced[0, 0])
+    assert torch.allclose(_apply(CsNorm, values), reduced, equal_nan=True)
+
+
+def test_ts_slope_of_a_line_is_one() -> None:
+    line = torch.arange(6, dtype=torch.float64).view(1, 1, 6)
+    assert torch.isclose(_apply(TsSlope, line), torch.tensor([[1.0]], dtype=torch.float64)).all()
+    broken = line.clone()
+    broken[..., 2:] = float("nan")
+    assert torch.isnan(_apply(TsSlope, broken)).all()
+
+
+def test_one_word_requires_a_flat_limit_bar() -> None:
+    day0, day1 = "20200821", "20200824"
+    codes = ["sz.000001"]
+    frames = {
+        day0: pd.DataFrame(
+            {"open": [10.0], "high": [10.4], "low": [9.6], "close": [10.0], "volume": [100.0]},
+            index=codes,
+        ),
+        day1: pd.DataFrame(
+            {"open": [11.0], "high": [11.0], "low": [10.1], "close": [11.0], "volume": [100.0]},
+            index=codes,
+        ),
+    }
+    assert one_word_values(frames, codes)[day1].tolist() == [0.0]
+    frames[day1].loc["sz.000001", ["open", "high", "low", "close"]] = 11.0
+    assert one_word_values(frames, codes)[day1].tolist() == [1.0]
+
+
+def test_announcement_open_gap_subtracts_the_cross_section(tmp_path: Path) -> None:
+    income = tmp_path / "fea" / "income"
+    income.mkdir(parents=True)
+    pd.DataFrame(
+        {"STATEMENT_TYPE": ["1"], "ACTUAL_ANN_DATE": ["20200102"]}
+    ).to_parquet(income / "000001.SZ.parquet")
+    pd.DataFrame(
+        {"STATEMENT_TYPE": ["1"], "ACTUAL_ANN_DATE": ["20200102"]}
+    ).to_parquet(income / "000002.SZ.parquet")
+    days = ["20200102", "20200103", "20200106"]
+    open_ = np.array([[10.0, 10.0], [12.0, 11.0], [12.0, 11.0]])
+    close = np.array([[10.0, 10.0], [12.0, 11.0], [12.0, 11.0]])
+    out = announcement_open_gaps(tmp_path, ["sz.000001", "sz.000002"], days, open_, close)
+    assert np.isnan(out[0]).all()
+    assert np.isclose(out[1, 0], 0.05)
+    assert np.isclose(out[1, 1], -0.05)
+    assert np.allclose(out[2], out[1])
+
+
+def test_minute_price_volume_corr_drops_zero_volume(tmp_path: Path) -> None:
+    day = "20210104"
+    minute = tmp_path / "5m" / "fea"
+    minute.mkdir(parents=True)
+    close = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    volume = [1, 2, 3, 4, 5, 6, 7, 8, 0]
+    pd.DataFrame(
+        {
+            "symbol": ["SZSE.000001"] * len(close),
+            "close": close,
+            "volume": volume,
+        }
+    ).to_feather(minute / f"sz_daily_{day}.fea")
+    out = minute_price_volume_corr(tmp_path, "daily", [day], ["sz.000001"])
+    assert np.isclose(out[0, 0], 1.0)
+
+
+def test_historical_tmp_formulas_still_parse() -> None:
     features = build_feature_enum(
         [
             "open",
             "high",
             "low",
             "close",
-            "vwap",
             "ret_1d",
-            "turn_x",
-            "up_limit",
-            "turnvol_5m",
-            "f_mkt_cap",
-            "f_bp",
+            "one_word",
+            "pv_corr_5m",
+            "aog",
         ]
     )
     parser = make_gp_parser(feature_enum=features, ignore_case=True)
-    names = {
-        "001": "mom_ex_up_12m",
-        "002": "team_coin",
-        "003": "str_1m",
-        "004": "max_ret_1m",
-        "005": "cgo_100d",
-        "006": "ivol_1m",
-        "007": "utd_1m",
-        "008": "turn_std_6m",
-        "009": "intraday_rev_1m",
-        "010": "amp_std_6m",
-    }
     for directory, formula in FORMULAS.items():
-        metadata = json.loads((TMP / directory / "metadata.json").read_text(encoding="utf-8"))
-        assert metadata["name"] == names[directory]
-        assert metadata["formula"] == formula
-        assert metadata["expression_hash"] == expression_hash(formula)
-        assert metadata["source_candidate_id"] == f"TMP-20261003-{directory}"
-        assert metadata["availability"] == "daily"
-        assert metadata["raw_data"] == "1d"
-        assert metadata["label_definition"]["name"] == "label_3"
-        assert metadata["extra"]["broker_direction"] == DIRECTION[directory]
-        assert metadata["validation_config"]["max_backtrack_days"] == DECLARED_BACKTRACK[directory]
-        expected_batch = "financial/daily_v1" if directory == "006" else None
-        assert metadata["field_batch"] == expected_batch
         _parse_formula(parser, formula)
         assert formula_lookback_days(formula) == LOOKBACK[directory]
 

@@ -99,41 +99,53 @@ def _read_table(path: Path, columns: Sequence[str] | None = None) -> pa.Table:
     return table.select(list(columns))
 
 
-def extract_1300_open_from_5m_day(bars: pd.DataFrame) -> pd.Series:
-    """5m 表 → 13:00 价（13:05 bar open，否则下午第一根）。"""
+def extract_1300_observations(bars: pd.DataFrame) -> pd.DataFrame:
+    """Keep the selected bar alongside its price; preserve legacy first-non-null rules."""
     if bars.empty:
-        return pd.Series(dtype=float, name="p_entry")
+        return pd.DataFrame(columns=["p_entry", "bar_hhmm", "fallback"],
+                            index=pd.Index([], name="code"))
     df = bars.copy()
     if "hhmm" not in df.columns:
-        if "created_at" in df.columns:
-            hhmm = pd.to_datetime(df["created_at"], utc=True).dt.tz_convert(
-                "Asia/Shanghai"
-            ).dt.strftime("%H%M")
-            df["hhmm"] = pd.to_numeric(hhmm, errors="coerce")
-        else:
+        if "created_at" not in df.columns:
             raise ValueError("need created_at or hhmm")
+        hhmm = pd.to_datetime(df["created_at"], utc=True).dt.tz_convert(
+            "Asia/Shanghai"
+        ).dt.strftime("%H%M")
+        df["hhmm"] = pd.to_numeric(hhmm, errors="coerce")
     if "code" not in df.columns:
         df["code"] = df["symbol"].map(to_sz_code)
     df["open"] = pd.to_numeric(df["open"], errors="coerce")
     df = df.sort_values(["code", "hhmm"], kind="mergesort")
     pm = df.loc[df["hhmm"] >= 1300]
-    exact = pm.loc[pm["hhmm"] == ENTRY_HHMM].groupby("code", sort=False)["open"].first()
-    first_pm = pm.groupby("code", sort=False)["open"].first()
-    px = exact.combine_first(first_pm)
-    px = pd.to_numeric(px, errors="coerce")
-    px[(~np.isfinite(px)) | (px <= 0)] = np.nan
-    return px.rename("p_entry")
+    # groupby.first() historically skipped null opens, but NOT zero/negative/inf.
+    usable = pm.loc[pm["open"].notna()]
+    first = usable.drop_duplicates("code").set_index("code")
+    exact = usable.loc[usable["hhmm"] == ENTRY_HHMM].drop_duplicates("code").set_index("code")
+    chosen = exact[["open", "hhmm"]].combine_first(first[["open", "hhmm"]])
+    chosen = chosen.reindex(sorted(pm["code"].unique()))
+    chosen.index.name = "code"
+    chosen = chosen.rename(columns={"open": "p_entry", "hhmm": "bar_hhmm"})
+    bad = ~np.isfinite(chosen["p_entry"]) | (chosen["p_entry"] <= 0)
+    chosen.loc[bad, "p_entry"] = np.nan
+    chosen["fallback"] = chosen["bar_hhmm"].notna() & chosen["bar_hhmm"].ne(ENTRY_HHMM)
+    return chosen
+
+
+def extract_1300_open_from_5m_day(bars: pd.DataFrame) -> pd.Series:
+    return extract_1300_observations(bars)["p_entry"].astype(float).rename("p_entry")
+
+
+def extract_1300_observations_from_path(path: Path) -> pd.DataFrame:
+    table = _read_table(path, ["symbol", "open", "created_at"])
+    # Keep the same Arrow timezone interpretation as the existing price loader.
+    hhmm = pc.cast(pc.strftime(table["created_at"], format="%H%M"), pa.int32())
+    table = (table.select(["symbol", "open"]).append_column("hhmm", hhmm)
+             .filter(pc.greater_equal(hhmm, 1300)))
+    return extract_1300_observations(table.to_pandas())
 
 
 def extract_1300_open_from_5m_path(path: Path) -> pd.Series:
-    table = _read_table(path, ["symbol", "open", "created_at"])
-    hhmm = pc.cast(pc.strftime(table["created_at"], format="%H%M"), pa.int32())
-    table = (
-        table.select(["symbol", "open"])
-        .append_column("hhmm", hhmm)
-        .filter(pc.greater_equal(hhmm, 1300))
-    )
-    return extract_1300_open_from_5m_day(table.to_pandas())
+    return extract_1300_observations_from_path(path)["p_entry"].astype(float).rename("p_entry")
 
 
 def load_adj(date: str, adj_dir: Path = ADJ_DIR) -> pd.Series:

@@ -12,7 +12,8 @@ input(22) → BN → 256 → 128 → 64 → 1，每层 BN / ReLU / Dropout(0.1)�
 apply_to_config 会把 cfg.label_path 设回 label_3（run.py 默认先写成 label_2）。
 不要把 mdl_para_*.pkl / MLP_22.pkl 拷进 OOS/model。
 
-OOS 训练回看 8 季，FEATURES 须覆盖 20240101–20260831。
+OOS 训练回看 8 季；label_3 历史季度前移一自然月，FEATURES 须覆盖 20231201–20260831。
+当前 FEATURES 从 2024-01 起，缺 2023-12；正式重建前需补齐，training_dates.json 会记录缺项。
 盘上已有的 sz_22_20260101_20260831 只从 20260105 起，不够回看。
 label_3 目前到 20260820，比 OOS 窗终点 20260831 少几个交易日。
 """

@@ -86,7 +86,7 @@ python3 /home/wzw/Quant/factors/export_library_features.py \
 
 - 只导出 `status=active` 的因子；同一 `factor_id` 取最高 `version`。
 - 传入编号范围时按闭区间筛选，列名仍用原编号，不重新从 `F001` 起编。`329`–`350` 的列是 `F329`…`F350`。
-- 范围内有缺号或非 active 因子时直接报错退出，不写出文件名个数和实际列数不一致的表。
+- `deprecated` 因子直接跳过，不占导出列。其余缺号或非 active 因子仍报错退出，不写文件。
 - 列名由库编号映射：`FL000001` → `F001`（三位数字）。
 - `date` 是**执行日**，与 `label_1` 对齐（daily 已在入库时做 T-1 移位，本脚本不再移位）。
 - 行集合 = daily 与 morning 两套 canonical index 在窗口内的 **并集**。某因子在该行没有值则为 NaN。

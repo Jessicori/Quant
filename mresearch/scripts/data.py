@@ -45,22 +45,20 @@ def normalize_cross_section(fea: pd.DataFrame, k: float = 5.0) -> pd.DataFrame:
     return out.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
-class FeatureLabelStore:
+class FeatureStore:
     """
-    长表 fea + label → 按日截面。
-    features: (date, code, F*)；label: (date, code, y)
+    Pure feature loading and per-day cross-sectional normalization.
+    features: (date, code, F*); no label dependency.
     """
 
     def __init__(
         self,
         features_path: Path,
-        label_path: Path,
         cache_dir: Path,
         made_k: float = 5.0,
         rebuild_cache: bool = False,
     ):
         self.features_path = Path(features_path)
-        self.label_path = Path(label_path)
         self.cache_dir = Path(cache_dir)
         self.made_k = made_k
         self.rebuild_cache = rebuild_cache
@@ -68,17 +66,16 @@ class FeatureLabelStore:
 
         self.f_ids: List[str] = []
         self._raw: Dict[str, pd.DataFrame] = {}
-        self.label_panel: pd.DataFrame = pd.DataFrame()  # index=date, columns=code
         self.dates: List[str] = []
         self.codes: List[str] = []
 
-        self._load()
+        self._load_features()
 
     @property
     def input_dim(self) -> int:
         return len(self.f_ids)
 
-    def _load(self) -> None:
+    def _load_features(self) -> None:
         print(f"[data] load features: {self.features_path}")
         with pa.memory_map(str(self.features_path), "r") as src:
             reader = pa.ipc.open_file(src)
@@ -89,6 +86,8 @@ class FeatureLabelStore:
         df = table.to_pandas()
         df["date"] = df["date"].map(_day_str)
         df["code"] = df["code"].astype(str)
+        if df.duplicated(["date", "code"]).any():
+            raise ValueError("duplicate feature (date, code) keys")
 
         self.f_ids = sorted(
             [c for c in df.columns if c not in ("date", "code") and str(c).startswith("F")],
@@ -103,24 +102,9 @@ class FeatureLabelStore:
         for date, g in tqdm(df.groupby("date", sort=True), desc="index_features"):
             self._raw[date] = g.set_index("code")[self.f_ids].astype(np.float64)
 
-        print(f"[data] load label: {self.label_path}")
-        from .fea_io import read_fea
-
-        lab = read_fea(self.label_path)
-        need = {"date", "code", "y"}
-        if missing := (need - set(lab.columns)):
-            raise ValueError(f"label missing columns: {sorted(missing)}")
-        lab = lab.copy()
-        lab["date"] = lab["date"].map(_day_str)
-        lab["code"] = lab["code"].astype(str)
-        self.label_panel = lab.pivot(index="date", columns="code", values="y").sort_index()
-        self.label_panel.index = self.label_panel.index.map(_day_str)
-
-        print(
-            f"[data] days={len(self.dates)} ({self.dates[0]}~{self.dates[-1]}) "
-            f"stocks={len(self.codes)} factors={self.input_dim} "
-            f"label_days={len(self.label_panel)}"
-        )
+        if not self.dates:
+            raise ValueError("features contain no dates")
+        print(f"[data] days={len(self.dates)} stocks={len(self.codes)} factors={self.input_dim}")
 
     def _cache_path(self, date: str) -> Path:
         return self.cache_dir / f"{date}.pkl"
@@ -149,13 +133,58 @@ class FeatureLabelStore:
             fea_full = normalize_cross_section(self._raw[d], k=self.made_k)
             fea_full.to_pickle(self._cache_path(d))
 
+    def feature_dates(self, dates: Sequence[str]) -> List[str]:
+        return sorted(set(dates) & set(self.dates))
+
+    def prediction_codes(self, date: str) -> List[str]:
+        if date not in self._raw:
+            return []
+        return self._raw[date].index.astype(str).tolist()
+
+    def get_x(self, date: str) -> Tuple[np.ndarray, List[str]]:
+        """All codes present in today's feature table; no label or future-date access."""
+        codes = self.prediction_codes(date)
+        if not codes:
+            raise KeyError(f"no features on {date}")
+        # Score current inputs directly. Legacy training caches have no content
+        # fingerprints yet (step 3); they must not affect feature-only scoring.
+        fea = normalize_cross_section(self._raw[date], k=self.made_k).reindex(codes)
+        return fea.values[np.newaxis, ...], codes
+
+    def feature_coverage(self, date: str) -> dict:
+        raw = self._raw[date].replace([np.inf, -np.inf], np.nan)
+        return {"date": date, "n_features": len(raw),
+                "n_all_features_missing": int(raw.isna().all(axis=1).sum())}
+
+
+class FeatureLabelStore(FeatureStore):
+    """Training store; inference can instead construct FeatureStore without labels."""
+
+    def __init__(self, features_path: Path, label_path: Path, cache_dir: Path,
+                 made_k: float = 5.0, rebuild_cache: bool = False):
+        super().__init__(features_path, cache_dir, made_k, rebuild_cache)
+        self.label_path = Path(label_path)
+        print(f"[data] load label: {self.label_path}")
+        from .fea_io import read_fea
+
+        lab = read_fea(self.label_path)
+        need = {"date", "code", "y"}
+        if missing := (need - set(lab.columns)):
+            raise ValueError(f"label missing columns: {sorted(missing)}")
+        lab = lab.copy()
+        lab["date"] = lab["date"].map(_day_str)
+        lab["code"] = lab["code"].astype(str)
+        self.label_panel = lab.pivot(index="date", columns="code", values="y").sort_index()
+        self.label_panel.index = self.label_panel.index.map(_day_str)
+
     def valid_codes(self, date: str) -> List[str]:
         """当日有 label 的股票（深市 universe 已在 fea 中）。"""
         if date not in self.label_panel.index:
             return []
-        row = self.label_panel.loc[date].dropna()
-        if date in self._raw:
-            row = row.reindex(self._raw[date].index).dropna()
+        row = self.label_panel.loc[date].replace([np.inf, -np.inf], np.nan).dropna()
+        if date not in self._raw:
+            return []
+        row = row.reindex(self._raw[date].index).dropna()
         return row.index.astype(str).tolist()
 
     def get_xy(
